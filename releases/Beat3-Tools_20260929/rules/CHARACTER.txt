@@ -1,0 +1,71 @@
+BEAT3 CHARACTER SHEET
+===============================================================
+Name: _________________________  Player: ______________________
+Concept: ______________________________________________________  
+Household: ____________________  Band: ________________________
+Unspent XP: _____   Coin: ________C
+===============================================================
+
+SKILLS
+Roll the skill's die. >3 succeeds.
+Adv: roll 2, keep higher.   Dis: roll 2, keep lower.
+Pick 1 Adv + 1 Dis (simple) or 3 + 3 (full).
+Scar: that skill rolls with Dis until the Scar is removed.
+---------------------------------------------------------------
+CORE            DIE    ADV   DIS   SCAR   XP
+Physical        d___   [ ]   [ ]   [ ]    ____
+Mental          d___   [ ]   [ ]   [ ]    ____
+Social          d___   [ ]   [ ]   [ ]    ____
+Spiritual       d___   [ ]   [ ]   [ ]    ____
+
+PERK (any skill d10+): reroll 1 die per session      [ ] used
+
+UPGRADE (max 1 per session)
+  d6  > d8      5 XP  +     100C
+  d8  > d10     8 XP  +   1,000C
+  d10 > d12    13 XP  +  10,000C
+
+===============================================================
+WOUNDS    [ ] [ ] [ ] [ ] [ ]
+  2+ wounds: Hurt. Every roll is 2 dice, keep lower.
+  5 wounds:  Out.
+  Rest: heal 1 per day, if you had food & water.
+  Treatment (Healing, with kit): heal 1 more on >3.
+
+===============================================================
+INVENTORY     Limit = Physical die, max 10: ____   Used: ____
+Free: clothing, personal gear, pack.
+---------------------------------------------------------------
+    ITEM                   QUALITY   STRESS / USES
+ 1  _____________________  d___      [ ] [ ] [ ]
+ 2  _____________________  d___      [ ] [ ] [ ]
+ 3  _____________________  d___      [ ] [ ] [ ]
+ 4  _____________________  d___      [ ] [ ] [ ]
+ 5  _____________________  d___      [ ] [ ] [ ]
+ 6  _____________________  d___      [ ] [ ] [ ]
+ 7  _____________________  d___      [ ] [ ] [ ]
+ 8  _____________________  d___      [ ] [ ] [ ]
+ 9  _____________________  d___      [ ] [ ] [ ]
+10  _____________________  d___      [ ] [ ] [ ]
+---------------------------------------------------------------
+Gear: uses the first 3 boxes for stress. On the 3rd, roll
+  Quality: >3 holds. 1-3 drops a size. Clear boxes either way.
+  A d4 that fails breaks. Repair (Engineering): >3 = fixed at d4.
+Supplies: mark a box per use. Food & Water: 1 box per day.
+Protective gear: no Quality, no boxes. Break it to stop 1 wound.
+
+===============================================================
+DEBTS    A promise made in a parley. They will come to collect.
+  Pay it: you are SQUARE. Refuse: they lose faith in you.
+---------------------------------------------------------------
+OWED TO                 FOR                           No.  PAID
+______________________  ____________________________  ___  [ ]
+______________________  ____________________________  ___  [ ]
+______________________  ____________________________  ___  [ ]
+
+===============================================================
+NOTES
+_______________________________________________________________
+_______________________________________________________________
+_______________________________________________________________
+_______________________________________________________________

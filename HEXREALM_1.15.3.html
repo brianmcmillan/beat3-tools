@@ -1,0 +1,3289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HEXREALM :: TERRAIN GENERATOR</title>
+<style>
+:root{
+  /* THE SCREEN: dark is the house look; light and green are the others.
+     Every color on the page comes from these, so a theme is one block. */
+  --fg:#e6e6e6;
+  --dim:#8a8a8a;
+  --dimmer:#4f4f4f;
+  --inv:#000;          /* text on a lit key */
+  --bg:#000;           /* the screen */
+  --page:#040404;      /* round the monitor */
+  --glow:#0d0d0d;      /* the middle of the monitor */
+  --frame:#0a0a0a;     /* the bezel */
+  --edge:#2a2a2a;      /* borders */
+  --line:#333;         /* input rules, scrollbar */
+  --faint:#262626;     /* dotted row rules */
+  --tint:255,255,255;  /* scanlines, glow, hovers and flicker, as r,g,b */
+  --scan:.045;         /* scanline strength */
+  --pop:0 0 22px rgba(0,0,0,.9);  /* the shadow under a popup */
+  --mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace;
+}
+:root[data-theme="light"]{
+  --fg:#000; --dim:#666; --dimmer:#aaa; --inv:#fff;
+  --bg:#fff; --page:#fff; --glow:#fff; --frame:#fff;
+  --edge:#000; --line:#999; --faint:#ddd; --tint:0,0,0; --scan:0;
+  --pop:0 0 0 1px var(--fg);
+}
+/* light is plain black on white: no scanlines, no flicker, no glow */
+:root[data-theme="light"] .screen{box-shadow:none}
+:root[data-theme="light"] .screen::before,:root[data-theme="light"] .screen::after{display:none}
+:root[data-theme="green"]{
+  --fg:#5cff8a; --dim:#2fa85a; --dimmer:#1c5e33; --inv:#001a08;
+  --bg:#000a03; --page:#010401; --glow:#03160a; --frame:#020a04;
+  --edge:#0f3a1c; --line:#145226; --faint:#0c2e16; --tint:92,255,138; --scan:.05;
+}
+:root[data-theme="green"] body{text-shadow:0 0 4px rgba(92,255,138,.35)}
+.key.theme{color:var(--dim)}
+.key.theme:hover,.key.theme:focus-visible{color:var(--inv)}
+*{box-sizing:border-box}
+html,body{height:100%}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{
+  margin:0;
+  background:var(--page);
+  color:var(--fg);
+  font-family:var(--mono);
+  font-size:14px;
+  line-height:1.3;
+  -webkit-font-smoothing:antialiased;
+}
+
+/* ---------- monitor ---------- */
+.monitor{min-height:100vh;padding:22px;background:radial-gradient(ellipse at 50% 45%, var(--glow) 0%, var(--page) 70%)}
+.screen{
+  position:relative;
+  max-width:104ch;
+  margin:0 auto;
+  padding:20px 22px 16px;
+  background:var(--bg);
+  border:1px solid var(--edge);
+  box-shadow:
+    inset 0 0 90px rgba(var(--tint),.045),
+    0 0 0 6px var(--frame),
+    0 0 40px rgba(var(--tint),.05);
+  cursor:text;
+}
+.screen::before{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:6;
+  background:repeating-linear-gradient(to bottom,
+    rgba(var(--tint),var(--scan)) 0px, rgba(var(--tint),var(--scan)) 1px,
+    transparent 1px, transparent 3px);
+}
+.screen::after{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:5;
+  background:rgba(var(--tint),.02);
+  animation:flicker 4.5s steps(30) infinite;
+}
+@keyframes flicker{
+  0%,92%,100%{opacity:.25}
+  93%{opacity:.6} 94%{opacity:.15} 95%{opacity:.5} 96%{opacity:.2}
+}
+
+pre{margin:0;font:inherit;white-space:pre}
+.dim{color:var(--dim)}
+.rule{color:var(--dimmer)}
+section{margin:14px 0}
+
+/* ---------- map + hit layer ---------- */
+.mapwrap{overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}
+.mapwrap::-webkit-scrollbar{height:8px}
+.mapwrap::-webkit-scrollbar-thumb{background:var(--line)}
+.stage{position:relative;display:inline-block}
+#map{
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;user-select:none;
+}
+#map .ln{display:block}
+#map .ln.anim{animation:scanin .3s steps(6) both}
+#map .fog{color:var(--dimmer)}
+@keyframes scanin{from{opacity:0}to{opacity:1}}
+
+#hits{position:absolute;left:0;top:0;z-index:3}
+.hit{
+  position:absolute;
+  clip-path:polygon(14.3% 0, 85.7% 0, 100% 50%, 85.7% 100%, 14.3% 100%, 0 50%);
+  background:transparent;
+  transition:background .1s linear;
+  touch-action:manipulation;
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;user-select:none;
+  -webkit-tap-highlight-color:transparent;
+}
+.hit.edge,.hit.fog{cursor:pointer}
+.hit.edge:hover{background:rgba(var(--tint),.13)}
+.hit.fog:hover{background:rgba(var(--tint),.20)}
+.hit.core{cursor:default}
+.hit.core:hover{background:rgba(var(--tint),.05)}
+.hit.fresh{animation:flash .7s ease-out both}
+/* the compact hex is 8 columns wide, so its shoulders sit at 1/8 and 7/8 */
+body.compact .hit{clip-path:polygon(12.5% 0, 87.5% 0, 100% 50%, 87.5% 100%, 12.5% 100%, 0 50%)}
+@keyframes flash{0%{background:rgba(var(--tint),.55)}100%{background:transparent}}
+
+/* ---------- log ---------- */
+#log{min-height:5.2em;max-height:11em;overflow-y:auto}
+#log div{white-space:pre-wrap}
+#log .echo{color:var(--dim)}
+#log::-webkit-scrollbar{width:8px}
+#log::-webkit-scrollbar-thumb{background:var(--line)}
+
+/* ---------- prompt ---------- */
+.prompt{display:flex;align-items:center;margin-top:10px}
+#cmd{
+  background:transparent;border:none;outline:none;color:var(--fg);
+  font:inherit;padding:0;width:2ch;min-width:2ch;
+  caret-color:transparent;text-transform:uppercase;
+}
+.cursor{display:inline-block;width:1ch;background:var(--fg);color:var(--fg);
+  animation:blink 1.05s steps(1) infinite}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+.cursor.idle{animation:none;opacity:.35}
+
+/* ---------- bracket keys ---------- */
+.keys{margin-top:12px;color:var(--dim)}
+.key{display:inline-block;color:var(--fg);cursor:pointer;padding:0 2px;
+  margin-right:10px;user-select:none;border:1px solid transparent}
+.key:hover,.key:focus-visible{background:var(--fg);color:var(--inv);outline:none}
+.key.warn{color:var(--dim)}
+
+/* ---------- terrain picker ---------- */
+#picker[hidden]{display:none}
+#picker{
+  position:fixed;z-index:50;
+  background:var(--bg);border:1px solid var(--fg);
+  padding:6px 8px;min-width:16ch;
+  font-family:var(--mono);font-size:inherit;
+  color:var(--fg);
+  box-shadow:0 0 0 3px var(--bg), var(--pop);
+}
+#picker .phead{color:var(--dim);border-bottom:1px solid var(--edge);padding-bottom:3px;margin-bottom:4px;white-space:nowrap}
+#picker .pkey{cursor:pointer;padding:1px 2px;white-space:nowrap;user-select:none}
+#picker .pkey:hover,#picker .pkey:focus-visible{background:var(--fg);color:var(--inv);outline:none}
+#picker .psep{border-top:1px solid var(--edge);margin:4px 0 3px}
+
+/* ---------- admin console ---------- */
+#admin[hidden]{display:none}
+#admin{border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);padding:10px 0 12px;margin-top:16px}
+.adminbar{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.adminbar b{font-weight:normal;letter-spacing:.18em}
+.aheadrow,.arow{display:flex;gap:12px;align-items:flex-start;padding:6px 0}
+.aheadrow{color:var(--dim);border-bottom:1px solid var(--edge);padding-bottom:4px}
+.arow{border-bottom:1px dotted var(--faint)}
+.c-prev{width:15ch;flex:0 0 auto}
+.c-name{width:13ch;flex:0 0 auto}
+.c-share{width:8ch;flex:0 0 auto}
+.c-far{width:9ch;flex:0 0 auto}
+.c-start{width:6ch;flex:0 0 auto;text-align:center}
+.arow input.start{width:auto;margin-top:4px;accent-color:var(--fg);cursor:pointer}
+.aheadrow .c-far{white-space:pre}
+.c-art{width:14ch;flex:0 0 auto}
+.c-tag{width:10ch;flex:0 0 auto}
+.arow .c-tag pre{opacity:.85;margin-top:3px}
+.c-pct{width:8ch;flex:0 0 auto;color:var(--dim)}
+.c-del{flex:0 0 auto}
+.arow pre.prev{color:var(--fg);opacity:.9}
+.arow input{
+  background:transparent;border:none;border-bottom:1px solid var(--line);
+  color:var(--fg);font:inherit;outline:none;
+  padding:0 2px;width:100%;
+}
+.arow input:focus{border-bottom-color:var(--fg);background:rgba(var(--tint),.07)}
+.arow input.name{text-transform:uppercase}
+.arow input.gap{width:7ch;text-align:center}
+.arow input.share{text-align:right;-moz-appearance:textfield}
+.arow input.share::-webkit-outer-spin-button,
+.arow input.share::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.arow input + input{margin-top:3px}
+.arow .del{cursor:pointer;color:var(--dim);user-select:none;padding:0 3px}
+.arow .del:hover{background:var(--fg);color:var(--inv)}
+#adminMsg{margin-top:8px;min-height:1.3em}
+#adminNote{margin-top:8px;white-space:pre-wrap;border-left:2px solid var(--edge);padding-left:8px;line-height:1.45}
+#admin.dropping{background:rgba(var(--tint),.07);outline:1px dashed var(--dim);outline-offset:4px}
+
+@media (prefers-reduced-motion:reduce){
+  .screen::after,#map .ln.anim,.cursor,.hit.fresh{animation:none}
+}
+@media (max-width:640px){
+  /* the map is scaled to fit on its own, so base type no longer has to
+     shrink to make the board narrow — it only affects the UI text */
+  body{font-size:12px}
+  .monitor{padding:8px}
+  .screen{padding:14px 12px}
+  .arow,.aheadrow{flex-wrap:wrap}
+  /* 16px keeps iOS from zooming the page when an input takes focus */
+  .prompt{font-size:16px}
+  .arow input{font-size:16px}
+  .keys .key{display:inline-block;margin:0 8px 6px 0;padding:2px 4px}
+}
+</style>
+</head>
+<body>
+<div class="monitor">
+<div class="screen" id="screen">
+
+<pre class="banner" id="banner"></pre>
+
+
+<section class="mapwrap">
+  <div class="stage">
+    <pre id="map"></pre>
+    <div id="hits"></div>
+  </div>
+</section>
+
+<pre class="rule" id="rule2"></pre>
+
+<section><div id="log"></div></section>
+
+<div class="prompt">
+  <span>&gt;&nbsp;</span><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="command input"><span class="cursor" id="cursor">&nbsp;</span>
+</div>
+
+<div class="keys">
+  <span class="key" tabindex="0" data-cmd="grow">[ GROW ]</span>
+  <span class="key" tabindex="0" data-cmd="roll">[ ROLL ]</span>
+  <span class="key" tabindex="0" data-cmd="more">[ + ]</span>
+  <span class="key" tabindex="0" data-cmd="less">[ - ]</span>
+  <span class="key" tabindex="0" data-cmd="start">[ CAMP ]</span>
+  <span class="key" tabindex="0" data-cmd="save">[ SAVE ]</span>
+  <span class="key" tabindex="0" data-cmd="load">[ LOAD ]</span>
+  <span class="key" tabindex="0" data-cmd="fit">[ FIT ]</span>
+  <span class="key" tabindex="0" data-cmd="compact">[ SMALL ]</span>
+  <span class="key" tabindex="0" data-cmd="admin">[ ADMIN ]</span>
+  <span class="key" tabindex="0" data-cmd="help">[ HELP ]</span>
+  <span class="key theme" tabindex="0" data-cmd="screen" id="themeKey" title="light, dark or green">[ SCREEN: DARK ]</span>
+</div>
+
+<section id="admin" hidden>
+  <div class="adminbar">
+    <b>-- TERRAIN CONFIGURATION --</b>
+    <span class="dim" id="adminRatio"></span>
+  </div>
+  <div class="aheadrow" id="aheadrow"></div>
+  <div id="arows"></div>
+  <div class="keys">
+    <span class="key" tabindex="0" data-admin="add">[ + TERRAIN ]</span>
+    <span class="key" tabindex="0" data-admin="apply">[ APPLY ]</span>
+    <span class="key" tabindex="0" data-admin="export">[ EXPORT ]</span>
+    <span class="key" tabindex="0" data-admin="import">[ IMPORT ]</span>
+    <span class="key" tabindex="0" data-admin="defaults">[ DEFAULTS ]</span>
+    <span class="key" tabindex="0" data-admin="close">[ CLOSE ]</span>
+  </div>
+  <div class="dim" id="adminNote">NOTE: APPLY KEEPS YOUR LAYOUT. EVERY HEX STAYS WHERE IT IS AND IS RE-DRAWN
+FROM THE NEW TABLE, SO EDITED ART, NAMES AND TAGS APPEAR IN PLACE. RENAMING
+A TERRAIN KEEPS ITS TILES. DELETING ONE RETURNS ITS TILES TO FOG: THEY
+BECOME ? SLOTS YOU CAN SURVEY AGAIN. A SHARE OF ZERO BENCHES A TERRAIN --
+IT KEEPS THE TILES IT HAS AND CAN STILL BE PLACED BY HAND, BUT IS NEVER
+DEALT. NEW SHARES TAKE EFFECT AS THE MAP GROWS FROM HERE.
+
+BEYOND PUTS SOME OF A TERRAIN OUT PAST THE FRONTIER, ON GROUND YOU HAVE NOT
+CROSSED. FAR IS ITS SHARE OUT THERE, COUNTED ALONGSIDE SHARE -- MOUNTAINS
+COME SET TO SHARE 0 AND FAR 3, SO THEY ARE ONLY EVER SEEN AT A DISTANCE --
+A MOUNTAIN IS VISIBLE LONG BEFORE YOU REACH IT, SO ONE SHOULD NEVER SIMPLY
+TURN UP UNDERFOOT. THEIR SHARE MOVED RATHER THAN SHRANK: THERE IS AS MUCH
+MOUNTAIN IN THE COUNTRY AS THERE EVER WAS. GAP IS HOW MANY EMPTY HEXES LIE
+BETWEEN THEM AND THE MAP, AS 1-2 OR AS 2. TWO IS AS FAR AS THE FOG REACHES:
+A TILE SET FURTHER OUT THAN THAT HAS ITS OWN RING OF ? BUT NOTHING JOINING
+IT TO THE MAP, SO IT IS DRAWN ADRIFT IN THE BLACK WITH A HOLE BETWEEN.
+A FAR TILE IS A REAL HEX: IT
+COUNTS IN THE ODDS, IT DRAWS ITS OWN RING OF FOG, AND YOU CAN WALK TO IT IF
+YOU PUSH THE BORDER FAR ENOUGH. IT DOES NOT COUNT AGAINST THE PARCHMENT --
+A NUMBER YOU TYPE IS HEXES OF MAPPED LAND, AND THE HORIZON IS DRAWN ON TOP
+OF IT, SO A REALM OF 61 IS STILL A WHOLE HEXAGON. GROW PUSHES THE
+BORDER OF THE LAND YOU ARE STANDING ON AND LEAVES A FAR TILE ALONE UNTIL
+THE MAP ARRIVES BESIDE IT; YOU CAN STILL STEP INTO ITS FOG YOURSELF BY
+CLICKING. THE ONE HEX A DISTANT TERRAIN CAN REACH UNANNOUNCED IS THE ONE
+YOU START ON: A REALM OF ONE HAS TO BE GROUND YOU ARE STANDING ON.
+
+START IS THE TERRAIN THE FIRST HEX IS LAID AS, EVERY TIME A REALM IS LAID
+-- ROLL, A NUMBER, + AND - ALIKE. TOWN COMES TICKED: EVERY ADVENTURE STARTS
+IN A TOWN, SO THE MAP STARTS WHERE THE PARTY DOES. A BAND'S ADVENTURE
+STARTS IN ITS CAMP: CAMP COMES IN THE TABLE AT SHARE 0, SO IT IS NEVER DEALT,
+AND TICKING IT HERE -- OR PRESSING [ CAMP ] BY THE MAP -- BEGINS THE MAP ON
+THE CAMP INSTEAD, WITH TOWNS DEALT IN THE COUNTRY ROUND IT. ONE TERRAIN AT MOST;
+TICKING ONE UNTICKS THE OTHERS, AND UNTICKING ALL OF THEM DEALS THE FIRST
+HEX LIKE ANY OTHER. THE START COUNTS IN THE ODDS LIKE ANY TILE, SO THE REST
+OF THE REALM IS DEALT AROUND IT AND THE RATIO HOLDS. A TABLE WRITTEN BEFORE
+1.14 SAYS NOTHING ABOUT START, AND STARTS ON ITS TOWN IF IT HAS ONE.</div>
+  <div id="adminMsg" class="dim"></div>
+  <input type="file" id="cfgfile" accept=".txt,.cfg,.hexrealm,text/plain" hidden>
+</section>
+
+</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+var VERSION = "1.15.3";
+
+/* THE SCREEN. The one thing the Beat3 tools remember between visits, and
+   only in this browser: which way you like it lit. One setting for the
+   whole folder, so choosing green here makes the others green too. A
+   browser that will not keep it (a private window, a locked-down
+   file://) just starts dark. */
+var THEMES = ["DARK","LIGHT","GREEN"], THEME_KEY = "beat3.screen";
+var theme = "DARK";
+function setTheme(t, keep){
+  theme = THEMES.indexOf(t) !== -1 ? t : "DARK";
+  if(theme === "DARK") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", theme.toLowerCase());
+  var k = document.getElementById("themeKey");
+  if(k) k.textContent = "[ SCREEN: " + theme + " ]";
+  if(keep){ try { localStorage.setItem(THEME_KEY, theme); } catch(e){} }
+}
+try { setTheme(localStorage.getItem(THEME_KEY) || localStorage.getItem("beat3.adventure.screen") || "DARK", false); }
+catch(e){ setTheme("DARK", false); }
+function cycleTheme(t){
+  setTheme(t || THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length], true);
+  print("SCREEN: " + theme + ".");
+}
+
+/* ==================================================================
+   DEFAULT TERRAIN TABLE
+   art0 is 8 columns wide, art1 is 10 and sits one column left, so
+   art1[i] falls under art0[i-1].
+================================================================== */
+/* ==================================================================
+   TERRAIN SCHEMA
+   One entry per field. Everything that handles a terrain record reads
+   this list: the defaults, the admin row, the config writer, the
+   config reader and the record cleaner. Adding a field means adding
+   one entry here rather than editing every one of those in turn.
+
+   Order matters: fields are cleaned in sequence, so a field whose
+   fallback reads another (TAG falls back to the NAME) must come after
+   the one it depends on.
+================================================================== */
+var FIELDS = [
+  { id:"name", file:"NAME",  col:"c-name",  label:"terrain name",
+    type:"text", len:10, upper:true, trim:true, add:"NEW LAND" },
+
+  { id:"w",    file:"SHARE", col:"c-share", label:"share",
+    type:"int", min:0, max:99, def:1, add:1 },
+
+  { id:"far",  file:"FAR",   col:"c-far", label:"share placed out beyond the frontier",
+    type:"int", min:0, max:99, def:0, add:0,
+    note:"SHARE PLACED BEYOND THE FRONTIER, ALONGSIDE SHARE. 0 FOR NONE" },
+
+  { id:"gap",  file:"GAP",   col:"c-far", label:"empty hexes between it and the mapped land",
+    type:"band", len:5, add:"", placeholder:"1-3",
+    note:"EMPTY HEXES BETWEEN A FAR TILE AND THE MAP, AS 1-2 OR AS 2. " +
+         "PAST 2 THE FOG NO LONGER REACHES AND THE TILE IS DRAWN ADRIFT" },
+
+  /* The terrain the first hex is laid as: where the map begins. One row
+     at most, and TOWN ships with it, because every adventure starts in a
+     town and a map should start where the party does. Written YES or NO
+     on every row, so a file can say "none" -- a file written before 1.14
+     says nothing at all, and starts on its town (see parseConfig). */
+  { id:"start", file:"START", col:"c-start", label:"the map begins on this terrain",
+    type:"flag", add:"",
+    note:"YES ON THE ONE TERRAIN THE FIRST HEX IS LAID AS, NO ON THE REST" },
+
+  { id:"art0", file:"TOP",   col:"c-art",   label:"art top row",
+    type:"text", len:8,  bracket:true, add:"  ....  " },
+
+  { id:"art1", file:"BODY",  col:"c-art",   label:"art body row",
+    type:"text", len:10, bracket:true, add:"   ....   " },
+
+  { id:"tag",  file:"TAG",   col:"c-tag",   label:"small tile tag",
+    type:"text", len:6, upper:true, trim:true, add:"",
+    preview:"compact",
+    fallback:function(rec){ return defaultTag(rec.name || ""); } }
+];
+
+var COLUMNS = [
+  { cls:"c-prev",  head:"TILE" },
+  { cls:"c-name",  head:"NAME" },
+  { cls:"c-share", head:"SHARE" },
+  { cls:"c-far",   head:"BEYOND\nFAR / GAP" },
+  { cls:"c-start", head:"START" },
+  { cls:"c-art",   head:function(){ return "ART  TOP " + field("art0").len +
+                                    " / BODY " + field("art1").len; } },
+  { cls:"c-tag",   head:"SMALL TILE" },
+  { cls:"c-pct",   head:"ODDS" },
+  { cls:"c-del",   head:"DEL" }
+];
+
+var FIELD_BY_ID = {}, FIELD_BY_FILE = {};
+FIELDS.forEach(function(f){ FIELD_BY_ID[f.id] = f; FIELD_BY_FILE[f.file] = f; });
+function field(id){ return FIELD_BY_ID[id]; }
+function fieldsIn(col){
+  return FIELDS.filter(function(f){ return f.col === col; });
+}
+function defaultTag(name){
+  return String(name || "").replace(/[^A-Z0-9]/gi,"").slice(0,3).toUpperCase();
+}
+
+/* the one place a loose value becomes a trustworthy one */
+/* A gap, written the way somebody would say it: "1-3" for one to three
+   empty hexes, "2" for exactly two, blank for none. */
+function cleanBand(v){
+  var t = String(v == null ? "" : v).trim();
+  if(!t) return "";
+  var m = t.match(/^(\d{1,2})\s*(?:[-\u2013\u2014]\s*(\d{1,2}))?$/);
+  if(!m) return "";
+  var lo = +m[1], hi = (m[2] === undefined) ? lo : +m[2];
+  if(hi < lo){ var swap = lo; lo = hi; hi = swap; }
+  return (lo === hi) ? String(lo) : lo + "-" + hi;
+}
+function bandOf(rec){
+  var t = rec && rec.gap;
+  if(!t) return null;
+  var m = String(t).match(/^(\d+)(?:-(\d+))?$/);
+  if(!m) return null;
+  return { min:+m[1], max:(m[2] === undefined) ? +m[1] : +m[2] };
+}
+/* A terrain is placed beyond the frontier only if it asks for both a
+   share out there and a gap to stand in. */
+function farOf(t){
+  var band = bandOf(t);
+  return (t && t.far > 0 && band) ? { share:t.far, band:band } : null;
+}
+
+function cleanField(f, v, rec){
+  if(f.type === "band") return cleanBand(v);
+  if(f.type === "flag") return /^\s*(y|yes|true|1|x|on)\s*$/i.test(String(v == null ? "" : v)) ? "YES" : "";
+  if(f.type === "int"){
+    var n = parseInt(v, 10);
+    if(isNaN(n)) n = f.def;
+    return Math.max(f.min, Math.min(f.max, n));
+  }
+  var t = String(v == null ? "" : v);
+  if(f.trim)  t = t.trim();
+  if(f.upper) t = t.toUpperCase();
+  if(!t && f.fallback) t = f.fallback(rec);
+  return t.slice(0, f.len);
+}
+/* clean any loose object — a default, an admin row, a parsed block —
+   into a full record. Used everywhere a record used to be copied by
+   hand, field by field. */
+function makeRecord(src){
+  var rec = {};
+  FIELDS.forEach(function(f){
+    rec[f.id] = cleanField(f, src ? src[f.id] : undefined, rec);
+  });
+  return rec;
+}
+function blankRecord(){
+  var rec = {};
+  FIELDS.forEach(function(f){ rec[f.id] = cleanField(f, f.add, rec); });
+  return rec;
+}
+
+/* field lengths, for the tile renderer */
+var NAME_MAX = field("name").len,
+    ART0_MAX = field("art0").len,
+    ART1_MAX = field("art1").len,
+    TAG_MAX  = field("tag").len;
+
+/* ---------- the default table ---------- */
+var DEFAULTS = [
+  { name:"FOREST",     tag:"FOR", w:5, art0:"/\\ /\\ /\\", art1:" || || || " },
+  { name:"PASTURE",    tag:"PAS", w:4, art0:" n    n ",   art1:" \"\" \"\" \"\" " },
+  { name:"HILLS",      tag:"HIL", w:4, art0:" __  __ ",   art1:" /  \\/  \\ " },
+  { name:"FIELDS",     tag:"FIE", w:3, art0:"\\|/ \\|/ ",  art1:"  |   |   " },
+  { name:"MOUNTAINS",  tag:"MTN", w:0, far:3, gap:"1-2", art0:" /\\  /\\ ",  art1:" /##\\/##\\ " },
+  { name:"WILDERNESS", tag:"WLD", w:3, art0:"%% ,, %%",   art1:" %% ,, %% " },
+  { name:"TOWN",       tag:"TWN", w:2, start:"YES", art0:" /\\ /\\  ",  art1:"  [] []   " },
+  /* A band's camp: tents and a fire. Benched at share 0, so the dealer
+     never lays one; it is only ever the first hex, when the map begins on
+     it, or one you set down by hand. */
+  { name:"CAMP",       tag:"CMP", w:0,              art0:" /\\   , ",  art1:" /__\\ (*) " },
+  { name:"WATER",      tag:"WAT", w:2, art0:" ~~  ~~ ",   art1:"  ~~~~~~  " },
+  { name:"DESERT",     tag:"DES", w:1, art0:" ~    ~ ",   art1:"  .  .  . " }
+];
+var FOG = { key:"fog", name:"", tag:"?", art0:"        ", art1:"    ?     " };
+
+var TERRAIN = [], byKey = {}, TOTAL_W = 0;
+function loadTerrain(list){
+  TERRAIN = list.map(function(src, i){
+    var rec = makeRecord(src);
+    rec.key = "t" + i + "_" + rec.name.toLowerCase().replace(/[^a-z0-9]+/g,"");
+    return rec;
+  });
+  byKey = {};
+  TERRAIN.forEach(function(t){ byKey[t.key] = t; });
+  TOTAL_W = TERRAIN.reduce(function(s,t){ return s + shareOf(t); }, 0);
+}
+function cloneDefaults(){ return DEFAULTS.map(makeRecord); }
+loadTerrain(cloneDefaults());
+
+var MAX_TILES = 169;
+var START_TILES = 1;
+
+/* ---------- ASCII hex geometry (flat-top) ----------------------------
+   Two sizes. The full tile carries two rows of art and the terrain
+   name; the compact tile is a third the width and carries only the
+   tag, which is why the tag defaults to three letters — the tile stays
+   readable on its own without a symbol key.
+
+     full (14 cols)              compact (8 cols)
+      __________                    ______
+     /          \                  /      \
+    /  /\ /\ /\  \                 \ FOR  /
+    \  || || ||  /                  ------
+     \  FOREST  /
+      ----------
+--------------------------------------------------------------------- */
+var TILE = { full:{K:2,WTOP:10}, compact:{K:1,WTOP:6} };
+var K = 2, WTOP = 10, HW = 14, HH = 4;
+var compactMode = false, drawCompact = false;
+
+function geom(compact){
+  drawCompact = !!compact;
+  var t = drawCompact ? TILE.compact : TILE.full;
+  K = t.K; WTOP = t.WTOP; HW = WTOP + 2*K; HH = 2*K;
+}
+function setTileSize(compact){
+  compactMode = !!compact;
+  geom(compactMode);
+  if(document.body) document.body.classList.toggle("compact", compactMode);
+}
+
+/* ---------- axial helpers ---------- */
+var DIRS = [[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+function kOf(q,r){ return q + "," + r; }
+function hexDist(a,b){
+  return (Math.abs(a.q-b.q) + Math.abs(a.q+a.r-b.q-b.r) + Math.abs(a.r-b.r)) / 2;
+}
+function parseK(s){ var p = s.split(","); return { q:+p[0], r:+p[1] }; }
+function charPos(h){ return { c: h.q*(WTOP+K), l: K*(h.q + 2*h.r) }; }
+
+function spiral(n){
+  if(n <= 0) return [];          // a spiral of nothing is nothing, not one hex
+  var out=[{q:0,r:0}], ring=1;
+  while(out.length<n){
+    var q=DIRS[4][0]*ring, r=DIRS[4][1]*ring;
+    for(var i=0;i<6 && out.length<n;i++){
+      for(var j=0;j<ring && out.length<n;j++){
+        out.push({q:q,r:r});
+        q+=DIRS[i][0]; r+=DIRS[i][1];
+      }
+    }
+    ring++;
+  }
+  return out;
+}
+function shuffle(a){
+  for(var i=a.length-1;i>0;i--){
+    var j=Math.floor(Math.random()*(i+1)), t=a[i]; a[i]=a[j]; a[j]=t;
+  }
+  return a;
+}
+
+/* ==================================================================
+   BOARD STATE
+================================================================== */
+var board = {};      // "q,r" -> terrain key
+var farCells = {};   // which of those were laid beyond the frontier
+
+function tileCount(){ return Object.keys(board).length; }
+function occupied(){ return Object.keys(board).map(parseK); }
+
+/* Every hex on the board goes through here, so the one rule about how
+   large a realm may grow lives in one place instead of in each of the
+   six things that can add a tile. */
+/* The parchment holds a realm of MAX_TILES mapped hexes. What stands
+   beyond the frontier is drawn outside that count: a horizon is something
+   you can see, not ground you have surveyed, and a realm filling the
+   parchment would otherwise have no mountains in it at all. */
+function roomLeft(){ return MAX_TILES - nearCount(); }
+function isFull(){ return roomLeft() <= 0; }
+function hasCell(h){ return kOf(h.q,h.r) in board; }
+function terrainAt(h){ return byKey[board[kOf(h.q,h.r)]] || null; }
+function setCell(h, key, beyond){
+  var at = kOf(h.q, h.r);
+  if(!(at in board) && !beyond && isFull()) return false;   // the parchment is full
+  board[at] = key;
+  if(beyond) farCells[at] = 1;
+  return true;
+}
+function clearCell(h){
+  var at = kOf(h.q, h.r);
+  if(!(at in board)) return null;
+  var was = byKey[board[at]] || null;
+  delete board[at];
+  delete farCells[at];
+  return was;
+}
+function resetBoard(){ board = {}; farCells = {}; }
+
+/* the two refusals the board makes, said the same way wherever they
+   are reached from */
+function sayFull(){
+  print("THE PARCHMENT WILL HOLD NO MORE THAN " + MAX_TILES + " TILES.");
+}
+function sayLastTile(){
+  print("ONE TILE IS THE SMALLEST WORLD THERE IS.");
+}
+function tally(){
+  var c = {};
+  TERRAIN.forEach(function(t){ c[t.key]=0; });
+  Object.keys(board).forEach(function(k){ if(k in board && board[k] in c) c[board[k]]++; });
+  return c;
+}
+function neighborsOf(h){
+  return DIRS.map(function(d){ return {q:h.q+d[0], r:h.r+d[1]}; });
+}
+function emptyNeighbors(h){
+  return neighborsOf(h).filter(function(n){ return !(kOf(n.q,n.r) in board); });
+}
+function isEdge(h){ return emptyNeighbors(h).length > 0; }
+/* The body you stand on: the largest run of connected hexes, the origin
+   winning a tie because that is where the map began. A peak beyond the
+   frontier is not part of it until the map arrives beside it.
+
+   Worked out from the board itself rather than from what was marked far
+   when it was laid, so it still holds for a map saved and opened again. */
+function bodyCells(){
+  var seen = {}, best = [];
+  occupied().forEach(function(h){
+    var k = kOf(h.q,h.r);
+    if(seen[k]) return;
+    var stack = [h], comp = [];
+    seen[k] = 1;
+    while(stack.length){
+      var c = stack.pop();
+      comp.push(c);
+      neighborsOf(c).forEach(function(n){
+        var nk = kOf(n.q,n.r);
+        if(!(nk in board) || seen[nk]) return;
+        seen[nk] = 1; stack.push(n);
+      });
+    }
+    if(comp.length > best.length ||
+       (comp.length === best.length &&
+        comp.some(function(c){ return c.q === 0 && c.r === 0; }))) best = comp;
+  });
+  return best;
+}
+
+/* The fog the border may be pushed into. Not the ring a lone peak has to
+   itself: walking the whole border would draw a realm around a mountain
+   nobody has reached and quietly join the two, which is not what a
+   horizon is for. The map still draws that ring, and you can still step
+   into it on purpose by clicking it -- GROW simply does not do it for
+   you. Once the map arrives beside the peak it grows like anything. */
+function growSlots(){
+  var seen = {}, out = [];
+  bodyCells().forEach(function(h){
+    emptyNeighbors(h).forEach(function(n){
+      var k = kOf(n.q,n.r);
+      if(!seen[k]){ seen[k] = 1; out.push(n); }
+    });
+  });
+  return out;
+}
+
+function fogSlots(){
+  var seen = {}, out = [];
+  occupied().forEach(function(h){
+    emptyNeighbors(h).forEach(function(n){
+      var k = kOf(n.q,n.r);
+      if(!seen[k]){ seen[k]=1; out.push(n); }
+    });
+  });
+  return out;
+}
+
+/* ---------- terrain dealing ----------------------------------------
+   Each new tile goes to whichever terrain sits furthest below its
+   configured share of the new total; the batch is then shuffled so
+   placement is random while the counts stay true to the ratio.      */
+/* What the map itself holds, leaving the horizon out of it. The dealer
+   counts in near ground: a far tile has already been placed on purpose,
+   and counting it again here would see the terrain as over-represented
+   and withhold it from the map entirely. */
+function nearTally(){
+  var c = {};
+  TERRAIN.forEach(function(t){ c[t.key] = 0; });
+  Object.keys(board).forEach(function(k){
+    if(farCells[k]) return;
+    if(board[k] in c) c[board[k]]++;
+  });
+  return c;
+}
+function nearCount(){
+  return Object.keys(board).filter(function(k){ return !farCells[k]; }).length;
+}
+/* the mapped landmass, which is what a gap is measured from */
+function nearCells(){
+  return Object.keys(board).filter(function(k){ return !farCells[k]; }).map(parseK);
+}
+function nearWeight(){
+  return TERRAIN.reduce(function(s,t){ return s + (t.w || 0); }, 0);
+}
+
+function dealBatch(k){
+  var counts = nearTally(), total = nearCount(), picks = [], NW = nearWeight();
+  for(var i=0;i<k;i++){
+    total++;
+    var best = [], bestDef = -Infinity;
+    for(var j=0;j<TERRAIN.length;j++){
+      var t = TERRAIN[j];
+      if(t.w <= 0) continue;              // benched on the map: never dealt here
+      var deficit = (NW ? total*t.w/NW : 0) - counts[t.key];
+      if(deficit > bestDef + 1e-9){ bestDef = deficit; best = [t]; }
+      else if(deficit > bestDef - 1e-9) best.push(t);   // an equal claim
+    }
+    // terrains with the same share have the same claim; picking the first
+    // every time would make PASTURE and HILLS predictable partners
+    var chosen = best[Math.floor(Math.random() * best.length)] || TERRAIN[0];
+    counts[chosen.key]++;
+    picks.push(chosen.key);
+  }
+  return shuffle(picks);
+}
+/* Carry a board across a change to the terrain table. Every hex keeps
+   its place; its terrain is looked up in the remap. A hex whose terrain
+   no longer exists is removed, which leaves an unmapped ? in the middle
+   of the map — ready to be surveyed again like any other slot. */
+function retermBoard(remap){
+  var lost = 0;
+  Object.keys(board).forEach(function(cell){
+    var next = remap[board[cell]];
+    if(next) board[cell] = next;
+    else { delete board[cell]; lost++; }
+  });
+  return lost;
+}
+
+/* A whole realm is allocated by largest remainder: every terrain takes
+   its whole tiles, and the tiles left over are handed out at random,
+   weighted by how much of a tile each terrain is still owed.
+
+   The incremental dealer can't do this job. Asked for one tile it can
+   only answer with whichever terrain is furthest below its share — the
+   commonest one, every single time — so a one-tile realm was always the
+   same terrain and rolling it again changed nothing. Allocating the
+   batch as a whole keeps the counts within one of the ratio (exactly on
+   it at a multiple of the total share) while letting the mix vary. */
+/* `held` is a tile already laid by rule -- the start -- and dealt out of
+   the same set: the realm is n + 1 hexes, and the held terrain is owed one
+   fewer. A benched start is not dealt, so it is not in the set at all. */
+function allocate(n, held){
+  var NW = nearWeight();
+  var counted = (held && held.w > 0) ? 1 : 0, all = n + counted;
+  var parts = TERRAIN.map(function(t){
+    var exact = (t.w > 0 && NW) ? all * t.w / NW : 0;
+    if(counted && t.key === held.key) exact = Math.max(0, exact - 1);
+    var whole = Math.floor(exact);
+    return { t:t, count:whole, frac:exact - whole };
+  });
+  var left = n - parts.reduce(function(s,p){ return s + p.count; }, 0);
+
+  while(left > 0){
+    var pool = parts.reduce(function(s,p){ return s + p.frac; }, 0);
+    var pick = null;
+    if(pool > 0){
+      var r = Math.random() * pool;
+      for(var i=0;i<parts.length;i++){
+        r -= parts[i].frac;
+        if(r <= 0 && parts[i].frac > 0){ pick = parts[i]; break; }
+      }
+    }
+    if(!pick){                                  // float dust, or no fractions
+      var owed = parts.filter(function(p){ return p.t.w > 0; });
+      pick = owed[Math.floor(Math.random() * owed.length)] || parts[0];
+    }
+    pick.count++; pick.frac = 0; left--;
+  }
+
+  var deck = [];
+  parts.forEach(function(p){
+    for(var i=0;i<p.count;i++) deck.push(p.t.key);
+  });
+  return shuffle(deck);
+}
+
+/* ---------- land you can see but have not reached ------------------
+   Everything the dealer lays down has, until now, been part of one
+   unbroken blob: each new hex touches a hex already drawn, because a
+   map is somewhere you walked. But not everything on a map is somewhere
+   you walked. Mountains are the plain case — you see them across ground
+   you have not crossed, and the tile draws them as peaks on a horizon.
+   Drawn into the blob they read as a range you are standing in, which
+   is a different and much rarer thing.
+
+   So a terrain may ask for part of its share to be placed out past the
+   frontier, with a gap of empty hexes between it and the mapped land.
+   MOUNTAINS ships asking for two thirds of itself out there at a gap of
+   one to three, which leaves the odd range underfoot and puts the rest
+   on the skyline.
+
+   A far tile is a real hex: it counts against the ratio and against the
+   parchment's capacity, it draws its own ring of fog, and you can walk
+   to it if you push the border far enough. It is simply not joined to
+   anything yet.
+------------------------------------------------------------------- */
+function shareOf(t){ return (t.w || 0) + (t.far || 0); }
+
+/* Hexes lying a given gap beyond a body of land. Walking outward one
+   ring at a time: the first ring is the fog against the coast, which is
+   a gap of none, so a gap of one is the ring after that. */
+function beyondSlots(cells, band, blocked){
+  var seen = {}, out = [], ring = [];
+  cells.forEach(function(h){ var k = kOf(h.q,h.r); seen[k] = 1; ring.push(h); });
+  for(var step = 1; step <= band.max + 1; step++){
+    var next = [];
+    ring.forEach(function(h){
+      neighborsOf(h).forEach(function(n){
+        var k = kOf(n.q,n.r);
+        if(seen[k]) return;
+        seen[k] = 1; next.push(n);
+        var gap = step - 1;
+        if(gap >= band.min && gap <= band.max && !(blocked && blocked[k])) out.push(n);
+      });
+    });
+    ring = next;
+    if(!ring.length) break;
+  }
+  return out;
+}
+
+/* Put far tiles down one at a time, each keeping clear of everything
+   already on the board. Clear on every side: a peak with a tile against
+   its shoulder has joined the map, which is the thing being avoided.
+   The gap is measured from the mapped land and never from another far
+   tile. Measured from whatever happened to be down already, each peak
+   stood off the last one and the line of them marched away over the
+   horizon — twelve hexes out on a large realm, which is not distance,
+   it is exile. */
+function placeFar(jobs, body){
+  var laid = [];
+  for(var j=0;j<jobs.length;j++){
+    // no isFull() guard: a full parchment still has a horizon, and the
+    // number of far tiles is bounded by what the realm earns anyway
+    var slots = shuffle(beyondSlots(body, jobs[j].band, null));
+    for(var i=0;i<slots.length;i++){
+      var h = slots[i];
+      if(hasCell(h)) continue;
+      if(neighborsOf(h).some(function(n){ return hasCell(n); })) continue;
+      if(setCell(h, jobs[j].key, true)) laid.push(h);
+      break;
+    }
+  }
+  return laid;
+}
+
+/* what a batch of n hexes owes the horizon */
+function farWanted(n){
+  var jobs = [];
+  TERRAIN.forEach(function(t){
+    var f = farOf(t);
+    if(!f) return;
+    /* For every n hexes of near ground, the horizon is owed enough to
+       keep the whole ratio honest: near land is sum(SHARE) of the total,
+       so far tiles come at FAR per sum(SHARE). */
+    var want = Math.round(n * f.share / (nearWeight() || 1));
+    for(var i=0;i<want;i++) jobs.push({ key:t.key, band:f.band });
+  });
+  return shuffle(jobs);
+}
+
+function newRealm(n){
+  resetBoard();
+  /* The realm you asked for is the land you are standing on. The horizon
+     is laid on top of it.
+
+     It used to be carved out of it: the whole realm was dealt by share
+     and the far part set aside, so a realm of 61 came out as 54 mapped
+     hexes and 7 peaks. The arithmetic was honest -- 61 hexes either way --
+     but 61 is a complete hexagon and 54 is not, so the outer ring came up
+     seven short and the map had a bite out of its edge. */
+  /* The first hex is the start terrain, when the table has one: the map
+     begins where the party does, and every adventure begins in a town.
+     The rest of the realm is dealt around it, with the start counted, so
+     the ratio holds exactly as before. */
+  var cells = spiral(n), start = startTerrain();
+  var deck = start ? [start.key].concat(allocate(n - 1, start)) : allocate(n);
+  cells.forEach(function(h,i){ setCell(h, deck[i]); });
+  return cells.concat(placeFar(farWanted(n), cells));
+}
+function settle(cells){
+  cells = cells.filter(function(h){ return !hasCell(h); });
+  if(isFull()) return [];
+  if(cells.length > roomLeft()) cells = cells.slice(0, roomLeft());
+  /* Every hex that was asked for is filled: you clicked it, it should
+     become something. The horizon is pushed back separately, so walking
+     the border never leaves a hole behind. The dealer sees the far tiles
+     in the tally and quietly withholds their kind from the near ground,
+     which is what keeps a mountain underfoot uncommon. */
+  var deck = dealBatch(cells.length);
+  cells.forEach(function(h,i){ setCell(h, deck[i]); });
+  return cells.concat(placeFar(farWanted(cells.length), nearCells()));
+}
+
+/* ==================================================================
+   CHARACTER CANVAS
+================================================================== */
+function Canvas(w,h){
+  this.w=w; this.h=h; this.g=[]; this.d=[];
+  for(var y=0;y<h;y++){
+    var row=new Array(w), dim=new Array(w);
+    for(var x=0;x<w;x++){ row[x]=" "; dim[x]=false; }
+    this.g.push(row); this.d.push(dim);
+  }
+}
+Canvas.prototype.put=function(x,y,ch,dim){
+  if(y<0||y>=this.h||x<0||x>=this.w) return;
+  this.g[y][x]=ch; this.d[y][x]=!!dim;
+};
+Canvas.prototype.text=function(x,y,s,dim){
+  for(var i=0;i<s.length;i++) this.put(x+i,y,s.charAt(i),dim);
+};
+Canvas.prototype.line=function(y){
+  var cut = this.g[y].join("").replace(/\s+$/,"").length;
+  return { chars:this.g[y].slice(0,cut), dims:this.d[y].slice(0,cut) };
+};
+function pad(s,n){
+  s = String(s).slice(0,n);
+  var left = Math.floor((n-s.length)/2);
+  return new Array(left+1).join(" ") + s;
+}
+function drawHex(cv, x, y, terrain, dim){
+  var i;
+  for(i=0;i<WTOP;i++) cv.put(x+K+i, y, "_", dim);
+  for(i=1;i<=K;i++){
+    cv.put(x+K-i,        y+i, "/",  dim);
+    cv.put(x+K+WTOP-1+i, y+i, "\\", dim);
+  }
+  for(i=K+1;i<=2*K;i++){
+    cv.put(x+(i-K-1),        y+i, "\\", dim);
+    cv.put(x+K+WTOP+(2*K-i), y+i, "/",  dim);
+  }
+  for(i=0;i<WTOP;i++) cv.put(x+K+i, y+2*K, "_", dim);
+  if(drawCompact){
+    cv.text(x+K, y+1, pad(terrain.tag || defaultTag(terrain.name), WTOP), dim);
+  } else {
+    cv.text(x+3, y+1, pad(terrain.art0, ART0_MAX), dim);
+    cv.text(x+2, y+2, pad(terrain.art1, ART1_MAX), dim);
+    cv.text(x+2, y+3, pad(terrain.name,   NAME_MAX), dim);
+  }
+}
+function compose(includeFog){
+  var occ = occupied();
+  var fog = includeFog ? fogSlots() : [];
+  var all = occ.concat(fog).map(charPos);
+  var minC=Infinity,maxC=-Infinity,minL=Infinity,maxL=-Infinity;
+  all.forEach(function(p){
+    minC=Math.min(minC,p.c); maxC=Math.max(maxC,p.c);
+    minL=Math.min(minL,p.l); maxL=Math.max(maxL,p.l);
+  });
+  var cv = new Canvas((maxC-minC)+HW+3, (maxL-minL)+HH+2);
+  function originOf(h){ var p=charPos(h); return { x:p.c-minC+1, y:p.l-minL }; }
+  fog.forEach(function(h){ var o=originOf(h); drawHex(cv,o.x,o.y,FOG,true); });
+  occ.forEach(function(h){
+    var o=originOf(h), t=terrainAt(h);
+    if(t) drawHex(cv,o.x,o.y,t,false);
+  });
+  return { cv:cv, occ:occ, fog:fog, originOf:originOf };
+}
+function plainText(){
+  var s = compose(false), out = [];
+  for(var y=0;y<s.cv.h;y++) out.push(s.cv.line(y).chars.join(""));
+  // every column counts in a text viewer that wraps, so drop the blank
+  // rows top and bottom and the left margin the whole map shares
+  while(out.length && !out[0].replace(/\s/g,"")) out.shift();
+  while(out.length && !out[out.length-1].replace(/\s/g,"")) out.pop();
+  var indent = Infinity;
+  out.forEach(function(l){
+    if(l.replace(/\s/g,"")) indent = Math.min(indent, l.length - l.replace(/^ +/,"").length);
+  });
+  if(isFinite(indent) && indent > 0){
+    out = out.map(function(l){ return l.slice(indent); });
+  }
+  return out.join("\n");
+}
+// one hex on its own little canvas, for the admin preview
+function hexPreview(terrain, compact){
+  geom(!!compact);
+  var cv = new Canvas(HW, HH+1);
+  drawHex(cv, 0, 0, terrain, false);
+  var out = [];
+  for(var y=0;y<cv.h;y++) out.push(cv.g[y].join("").replace(/\s+$/,""));
+  geom(compactMode);          // restore whatever the map is using
+  return out.join("\n");
+}
+
+/* ==================================================================
+   PAINT
+================================================================== */
+var elBanner = document.getElementById("banner");
+var elMap    = document.getElementById("map");
+var elHits   = document.getElementById("hits");
+var elRule2  = document.getElementById("rule2");
+var elLog    = document.getElementById("log");
+var elCmd    = document.getElementById("cmd");
+var elCursor = document.getElementById("cursor");
+
+var elMapWrap = document.querySelector(".mapwrap");
+
+var RULE_W = 78;
+function rule(ch,n){ return new Array((n||RULE_W)+1).join(ch||"-"); }
+function centerLine(s,n){
+  s = s.slice(0,n);
+  var extra=n-s.length, l=Math.floor(extra/2);
+  return new Array(l+1).join(" ") + s + new Array(extra-l+1).join(" ");
+}
+
+function availWidth(){ return elMapWrap.clientWidth || 320; }
+
+/* One way to measure anything: a Range over real text. The .ln spans
+   are block-level, so their own rect is the container width rather
+   than the width of what is written on them; a Range gives the text.
+   There is no hidden probe element — measuring the thing itself
+   cannot drift out of step with the thing itself. */
+function rangeWidth(el){
+  if(!el) return 0;
+  try{
+    var r = document.createRange();
+    r.selectNodeContents(el);
+    var b = r.getBoundingClientRect();
+    return (b && b.width) || 0;
+  }catch(err){ return 0; }
+}
+
+/* px per character in an element's own font, measured by borrowing the
+   element for one frame. Used for the chrome, which is set in the page
+   font rather than the map's fitted one. */
+var RULER = "0123456789012345678901234567890123456789";
+function charWidth(el){
+  var keep = el.textContent;
+  el.textContent = RULER;
+  var w = rangeWidth(el) / RULER.length;
+  el.textContent = keep;
+  return w > 0 ? w : 8;
+}
+
+/* Fit by shrinking the map's font size, not by transforming it.
+   A transform doesn't change layout — the container then needs an
+   explicit height, the stage box and the text can disagree about how
+   wide they are, and the result is a scaled bitmap of text. Setting
+   font-size re-lays the map out for real: the box shrinks with the
+   glyphs, the height follows on its own, and every character is
+   rendered crisply at its new size instead of being resampled. */
+var fitMode = true;
+var lastMetrics = null;
+
+function fitAndMeasure(longestLn, maxLen, nLines){
+  elMap.style.fontSize = "";                 // start from the inherited size
+  var avail = availWidth();
+  var base  = parseFloat(window.getComputedStyle(elMap).fontSize) || 14;
+  var natW  = rangeWidth(longestLn);
+  var px    = base;
+
+  if(fitMode && avail > 0 && natW > avail){
+    px = Math.max(4, Math.floor(base * (avail / natW) * 10) / 10);
+    elMap.style.fontSize = px + "px";
+    // check the result rather than trusting the sum, and correct once
+    var after = rangeWidth(longestLn);
+    if(after > avail && after > 0){
+      px = Math.max(4, Math.floor(px * (avail / after) * 10) / 10);
+      elMap.style.fontSize = px + "px";
+    }
+  }
+
+  var w  = rangeWidth(longestLn) || natW;
+  var mr = elMap.getBoundingClientRect();
+  var cw = maxLen  ? w / maxLen        : 0;
+  var lh = nLines  ? mr.height/nLines  : 0;
+  if(!cw || !isFinite(cw) || !lh || !isFinite(lh)){
+    // Range came back empty — approximate from the font rather than
+    // reaching for a second measuring device
+    var fs = parseFloat(window.getComputedStyle(elMap).fontSize) || 14;
+    if(!cw || !isFinite(cw)) cw = fs * 0.6;
+    if(!lh || !isFinite(lh)) lh = fs * 1.3;
+  }
+
+  elMapWrap.scrollLeft = 0;   // a stale scroll position would hide the left edge
+  lastMetrics = { cw:cw, lh:lh, natW:natW, drawn:w, avail:avail, px:px, base:base };
+  return lastMetrics;
+}
+
+function fitReport(){
+  var m = lastMetrics;
+  if(!m) return "";
+  if(!fitMode) return "FULL SIZE. DRAG SIDEWAYS TO READ IT.";
+  var pct = Math.round(100 * m.px / m.base);
+  return pct >= 100
+    ? "IT FITS AT FULL SIZE."
+    : "DRAWN AT " + pct + "% (" + Math.round(m.drawn) + " OF " + Math.round(m.avail) + " COLUMNS OF ROOM).";
+}
+
+/* chrome is drawn to the columns actually on screen, so nothing forces
+   the page to scroll sideways */
+function drawChrome(){
+  // the banner is a block, so its width is the room available, and its
+  // own font is the page font the chrome is drawn in
+  var cw = charWidth(elBanner);
+  var cols = Math.floor((elBanner.clientWidth || 320) / cw) - 2;
+  RULE_W = Math.max(22, Math.min(78, cols));
+  var sub = RULE_W >= 46 ? "A TERRAIN GENERATOR FOR TABLETOP EXPEDITIONS"
+          : RULE_W >= 26 ? "TERRAIN GENERATOR"
+          : null;
+  var out = ["+" + rule("=") + "+", "|" + centerLine("H E X R E A L M - A BEAT3 TOOL", RULE_W) + "|"];
+  if(sub) out.push("|" + centerLine(sub, RULE_W) + "|");
+  out.push("+" + rule("=") + "+");
+  elBanner.textContent = out.join("\n");
+  elRule2.textContent = rule("-");
+}
+
+/* A toggle whose label reads as an action ("FIT") invites a tap that
+   turns fitting off and leaves the map cropped, with nothing on screen
+   to say why. The labels carry their state instead. */
+function refreshModeKeys(){
+  var f = document.querySelector('.key[data-cmd="fit"]');
+  var c = document.querySelector('.key[data-cmd="compact"]');
+  if(f) f.textContent = fitMode     ? "[ FIT: ON ]"   : "[ FIT: OFF ]";
+  if(c) c.textContent = compactMode ? "[ SMALL: ON ]" : "[ SMALL: OFF ]";
+}
+
+function toggleFit(){
+  fitMode = !fitMode;
+  refit();                 // the text is unchanged; only its size is
+  refreshModeKeys();
+  print("THE MAP IS " + fitReport());
+}
+
+function toggleCompact(quiet){
+  setTileSize(!compactMode);
+  paint(false);
+  refreshModeKeys();
+  if(quiet) return;
+  if(compactMode){
+    print("SMALL TILES. THE MAP IS DRAWN IN SHORTHAND: " +
+          TERRAIN.map(function(t){ return t.tag + " " + t.name; }).join(", ") + ".");
+  } else {
+    print("FULL TILES. EVERY HEX CARRIES ITS PICTURE AND ITS NAME AGAIN.");
+  }
+}
+
+var freshKeys = {};
+
+// on a phone, refocusing the prompt after a map tap throws the keyboard
+// up over the board on every single tile
+function isCoarse(){
+  return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+}
+function refocus(){ if(!isCoarse()) elCmd.focus(); }
+
+function paint(animate){
+  refreshStartKey();
+  var scene = compose(true), cv = scene.cv;
+
+  elMap.textContent = "";
+  var frag = document.createDocumentFragment();
+  var lineEls = [], maxLen = 0, longestIdx = 0;
+  for(var y=0;y<cv.h;y++){
+    var row = cv.line(y);
+    var ln = document.createElement("span");
+    ln.className = animate ? "ln anim" : "ln";
+    if(animate) ln.style.animationDelay = (y*26) + "ms";
+    if(!row.chars.length){
+      ln.textContent = " ";
+    } else {
+      if(row.chars.length > maxLen){ maxLen = row.chars.length; longestIdx = y; }
+      var start = 0;
+      for(var x=1;x<=row.chars.length;x++){
+        if(x === row.chars.length || row.dims[x] !== row.dims[start]){
+          var piece = document.createElement("span");
+          if(row.dims[start]) piece.className = "fog";
+          piece.textContent = row.chars.slice(start,x).join("");
+          ln.appendChild(piece);
+          start = x;
+        }
+      }
+    }
+    lineEls.push(ln);
+    frag.appendChild(ln);
+  }
+  elMap.appendChild(frag);
+
+  // remember what was drawn, so a re-fit doesn't have to redraw it
+  lastScene = scene;
+  lastLine  = { el:lineEls[longestIdx], maxLen:maxLen, rows:cv.h };
+
+  // geometry comes from the map that was actually drawn, never a guess
+  placeHits(scene, fitAndMeasure(lastLine.el, maxLen, cv.h));
+}
+
+/* Re-fitting used to mean repainting, which replaced every line element
+   — and doing that while the reveal animation was still running could
+   leave a band of lines stranded mid-fade. Nothing about the text
+   changes when the window resizes or the font settles, so now only the
+   size and the hit targets are recomputed. */
+var lastScene = null, lastLine = null;
+
+function refit(){
+  if(!lastScene || !lastLine) return;
+  placeHits(lastScene, fitAndMeasure(lastLine.el, lastLine.maxLen, lastLine.rows));
+}
+
+function placeHits(scene, m){
+  elHits.textContent = "";
+  var hits = document.createDocumentFragment();
+  function place(h, cls){
+    var o = scene.originOf(h);
+    var d = document.createElement("div");
+    d.className = "hit " + cls + (freshKeys[kOf(h.q,h.r)] ? " fresh" : "");
+    d.style.left   = (o.x * m.cw) + "px";
+    d.style.top    = (o.y * m.lh) + "px";
+    d.style.width  = (HW * m.cw) + "px";
+    d.style.height = ((HH+1) * m.lh) + "px";
+    d.dataset.q = h.q; d.dataset.r = h.r; d.dataset.kind = cls;
+    var t = cls === "fog" ? null : terrainAt(h);
+    d.title = cls === "fog"  ? "unmapped land - click to survey, right-click to name it yourself"
+            : cls === "edge" ? (t?t.name.toLowerCase():"") + " (frontier) - click to survey all bordering land, right-click to reshape or remove"
+            : (t?t.name.toLowerCase():"") + " - right-click to reshape or remove";
+    hits.appendChild(d);
+  }
+  scene.occ.forEach(function(h){ place(h, isEdge(h) ? "edge" : "core"); });
+  scene.fog.forEach(function(h){ place(h, "fog"); });
+  elHits.appendChild(hits);
+  freshKeys = {};
+}
+
+/* ---------- typed log ---------- */
+var queue=[], typing=false;
+var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function print(text, cls){ queue.push({t:text, c:cls||""}); pump(); }
+function echo(text){ print(text, "echo"); }
+function pump(){
+  if(typing || !queue.length) return;
+  typing = true;
+  var item = queue.shift();
+  var div = document.createElement("div");
+  if(item.c) div.className = item.c;
+  elLog.appendChild(div);
+  while(elLog.children.length > 40) elLog.removeChild(elLog.firstChild);
+  if(reduced || item.t.length > 90){
+    div.textContent = item.t;
+    elLog.scrollTop = elLog.scrollHeight;
+    typing = false; pump(); return;
+  }
+  var i = 0;
+  (function step(){
+    div.textContent = item.t.slice(0, ++i);
+    elLog.scrollTop = elLog.scrollHeight;
+    if(i < item.t.length) setTimeout(step, 9);
+    else { typing = false; pump(); }
+  })();
+}
+
+/* ==================================================================
+   ACTIONS
+================================================================== */
+var OPENERS = [
+  "THE MIST PARTS. %N TILES OF UNCLAIMED LAND LIE BEFORE YOU.",
+  "YOU UNROLL THE PARCHMENT. %N HEXES, STILL WET WITH INK.",
+  "A NEW REALM IS SURVEYED: %N TILES, EDGE TO EDGE.",
+  "THE CARTOGRAPHER SPITS, SQUINTS, AND DRAWS %N HEXES.",
+  "SOMEWHERE A DIE IS CAST. %N TILES ANSWER."
+];
+var LONE = [
+  "YOU STAND ON A SINGLE HEX. EVERYTHING ELSE IS FOG.",
+  "ONE TILE. THE REST OF THE WORLD IS STILL UNWRITTEN.",
+  "THE PARCHMENT HOLDS ONE HEX AND A GREAT DEAL OF NOTHING.",
+  "A LONE TILE UNDERFOOT. THE MAP BEGINS HERE."
+];
+function flavor(n){
+  var set = (n === 1) ? LONE : OPENERS;
+  return set[Math.floor(Math.random()*set.length)].replace("%N", n);
+}
+
+function lay(n, quiet){
+  n = Math.max(1, Math.min(MAX_TILES, n|0 || 1));
+  newRealm(n);
+  freshKeys = {};
+  paint(true);
+  if(!quiet) print(flavor(n));
+}
+function reveal(cells, story){
+  var placed = settle(cells);
+  if(!placed.length){ sayFull(); return; }
+  placed.forEach(function(h){ freshKeys[kOf(h.q,h.r)] = 1; });
+  var names = placed.map(function(h){ return terrainAt(h).name; });
+  paint(false);
+  print(story.replace("%N", placed.length) + "  " + names.join(", ") + ".");
+  if(isFull()) print("THE EDGE OF THE PARCHMENT IS REACHED.");
+}
+function surveyAround(h){
+  var empties = emptyNeighbors(h);
+  if(!empties.length){
+    print("THIS GROUND IS RINGED BY MAPPED LAND. NOTHING NEW LIES BESIDE IT.");
+    return;
+  }
+  reveal(empties, "YOU WALK THE BORDER. %N TILES TAKE SHAPE:");
+}
+function growRing(){
+  var slots = growSlots();
+  if(!slots.length){ print("THERE IS NO FOG LEFT TO PUSH."); return; }
+  reveal(slots, "THE FOG RECEDES ON ALL SIDES. %N TILES TAKE SHAPE:");
+}
+
+elHits.addEventListener("click", function(e){
+  var t = e.target;
+  if(!t.classList || !t.classList.contains("hit")) return;
+  var h = { q:+t.dataset.q, r:+t.dataset.r };
+  var kind = t.dataset.kind;
+  if(e.ctrlKey || e.metaKey){          // ctrl-click reaches the picker too
+    e.preventDefault();
+    openPicker(t, h, kind === "fog" ? "fog" : "tile");
+    return;
+  }
+  if(kind === "fog")       reveal([h], "YOU STEP INTO THE FOG. %N TILE TAKES SHAPE:");
+  else if(kind === "edge") surveyAround(h);
+  else print("THAT LAND IS ALREADY MAPPED. THE FRONTIER LIES FURTHER OUT.");
+  refocus();
+});
+
+// right-click anything on the map to name the terrain yourself
+elHits.addEventListener("contextmenu", function(e){
+  var t = e.target;
+  if(!t.classList || !t.classList.contains("hit")) return;
+  e.preventDefault();
+  openPicker(t, { q:+t.dataset.q, r:+t.dataset.r }, t.dataset.kind === "fog" ? "fog" : "tile");
+});
+
+// long-press does the same on touch
+var pressTimer = null, pressTarget = null;
+elHits.addEventListener("touchstart", function(e){
+  var t = e.target;
+  if(!t.classList || !t.classList.contains("hit")) return;
+  pressTarget = t;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(function(){
+    pressTarget = null;
+    openPicker(t, { q:+t.dataset.q, r:+t.dataset.r }, t.dataset.kind === "fog" ? "fog" : "tile");
+  }, 520);
+}, {passive:true});
+["touchend","touchmove","touchcancel"].forEach(function(ev){
+  elHits.addEventListener(ev, function(){ clearTimeout(pressTimer); }, {passive:true});
+});
+
+/* ==================================================================
+   ADMIN CONSOLE
+================================================================== */
+var elAdmin = document.getElementById("admin");
+var elRows  = document.getElementById("arows");
+var elMsg   = document.getElementById("adminMsg");
+var elRatio = document.getElementById("adminRatio");
+
+/* Every column and every input comes from COLUMNS and FIELDS, so a new
+   field appears in the console without a line of markup being written. */
+function makeRow(src){
+  var rec = makeRecord(src);
+  var origin = src && src.origin;      // which terrain this row began as
+  var row = document.createElement("div");
+  row.className = "arow";
+  var inputs = {}, fullPrev = null, smallPrev = null, del = null;
+
+  COLUMNS.forEach(function(c){
+    var wrap = document.createElement("span");
+    wrap.className = c.cls;
+
+    if(c.cls === "c-prev"){
+      fullPrev = document.createElement("pre");
+      fullPrev.className = "prev";
+      wrap.appendChild(fullPrev);
+
+    } else if(c.cls === "c-del"){
+      del = document.createElement("span");
+      del.className = "del"; del.tabIndex = 0; del.textContent = "[X]";
+      del.title = "remove this terrain";
+      wrap.appendChild(del);
+
+    } else {
+      fieldsIn(c.cls).forEach(function(f){
+        var inp = document.createElement("input");
+        inp.className = f.id;
+        inp.spellcheck = false;
+        inp.value = rec[f.id];
+        inp.setAttribute("aria-label", f.label);
+        if(f.type === "flag"){
+          inp.type = "checkbox";
+          inp.checked = rec[f.id] === "YES";
+          inp.classList.add("start");
+          inp.title = f.label;
+        } else if(f.type === "int"){
+          inp.type = "number";
+          inp.min = f.min; inp.max = f.max; inp.step = "1";
+          inp.classList.add("share");
+        } else {
+          inp.maxLength = f.len;
+          if(f.placeholder) inp.placeholder = f.placeholder;
+          if(f.upper) inp.classList.add("name");   // uppercase display
+        }
+        inputs[f.id] = inp;
+        wrap.appendChild(inp);
+        if(f.preview === "compact"){
+          smallPrev = document.createElement("pre");
+          wrap.appendChild(smallPrev);
+        }
+      });
+    }
+    row.appendChild(wrap);
+  });
+
+  row._get = function(){
+    var out = {};
+    FIELDS.forEach(function(f){
+      var v = (f.type === "flag") ? (inputs[f.id].checked ? "YES" : "") : inputs[f.id].value;
+      out[f.id] = cleanField(f, v, out);
+    });
+    if(origin) out.origin = origin;    // not a field; identity, for the remap
+    return out;
+  };
+  row._refresh = function(){
+    var t = row._get();
+    fullPrev.textContent = hexPreview(t, false);
+    if(smallPrev) smallPrev.textContent = hexPreview(t, true);
+    FIELDS.forEach(function(f){
+      if(f.fallback && inputs[f.id]) inputs[f.id].placeholder = f.fallback(t);
+    });
+  };
+
+  Object.keys(inputs).forEach(function(id){
+    inputs[id].addEventListener("input", function(){ row._refresh(); refreshOdds(); });
+  });
+  /* one terrain begins the map: ticking START here unticks it elsewhere */
+  if(inputs.start) inputs.start.addEventListener("change", function(){
+    if(!inputs.start.checked) return;
+    Array.prototype.forEach.call(elRows.querySelectorAll("input.start"), function(o){
+      if(o !== inputs.start) o.checked = false;
+    });
+  });
+
+  function remove(){
+    if(elRows.children.length <= 1){ msg("A WORLD NEEDS AT LEAST ONE TERRAIN."); return; }
+    elRows.removeChild(row); refreshOdds();
+    msg("REMOVED. NOTHING IS COMMITTED UNTIL YOU APPLY.");
+  }
+  del.addEventListener("click", remove);
+  del.addEventListener("keydown", function(e){
+    if(e.key === "Enter" || e.key === " "){ e.preventDefault(); remove(); }
+  });
+
+  row._refresh();
+  return row;
+}
+
+function drawAdminHead(){
+  var head = document.getElementById("aheadrow");
+  if(!head) return;
+  head.textContent = "";
+  COLUMNS.forEach(function(c){
+    var s = document.createElement("span");
+    s.className = c.cls;
+    s.textContent = (typeof c.head === "function") ? c.head() : c.head;
+    head.appendChild(s);
+  });
+}
+
+function readRows(){
+  return Array.prototype.map.call(elRows.children, function(r){ return r._get(); });
+}
+function refreshOdds(){
+  var rows = readRows();
+  var total = rows.reduce(function(s,r){ return s + shareOf(r); }, 0);
+  Array.prototype.forEach.call(elRows.children, function(el,i){
+    var pct = el.querySelector(".c-pct");
+    // the odds are of the whole realm, near tiles and far ones together
+    pct.textContent = total ? (100*shareOf(rows[i])/total).toFixed(1) + "%" : "--";
+  });
+  elRatio.textContent = "RATIO  " + rows.map(function(r){ return shareOf(r); }).join(":") +
+                        "   TOTAL SHARE " + total;
+}
+function fillRows(list){
+  drawAdminHead();
+  elRows.textContent = "";
+  list.forEach(function(t){ elRows.appendChild(makeRow(t)); });
+  refreshOdds();
+}
+function msg(s){ elMsg.textContent = s; }
+function announce(s){ msg(s); print(s); }
+
+function applyConfig(){
+  var rows = readRows();
+  var bad = rows.filter(function(r){ return !r.name.trim(); });
+  if(bad.length){ msg("EVERY TERRAIN NEEDS A NAME."); return; }
+  var total = rows.reduce(function(s,r){ return s + r.w; }, 0);
+  if(total <= 0){ msg("AT LEAST ONE TERRAIN MUST HAVE A SHARE ABOVE ZERO."); return; }
+  var live = rows.filter(function(r){ return r.w > 0; });
+  oneStart(rows);
+
+  var n = tileCount();
+  loadTerrain(rows);                    // benched rows stay in the table
+
+  /* Rows opened from the table carry the key of the terrain they came
+     from, so a renamed terrain is still recognized as the same one and
+     its tiles survive. Rows with no origin are new terrain. */
+  var remap = {};
+  rows.forEach(function(r, i){ if(r.origin) remap[r.origin] = TERRAIN[i].key; });
+  var lost = retermBoard(remap);
+
+  if(!tileCount()){                     // nothing left to stand on
+    lay(Math.max(1, n), true);
+    lost = 0;
+  } else {
+    paint(false);
+  }
+
+  var benched = rows.length - live.length;
+  msg("APPLIED. " + rows.length + " TERRAIN" + (rows.length===1?"":"S") +
+      ", RATIO " + live.map(function(r){return r.w;}).join(":") +
+      (benched ? "  (" + benched + " BENCHED AT ZERO)" : "") +
+      ".  THE LAYOUT IS UNCHANGED" +
+      (lost ? "; " + lost + (lost===1?" HEX":" HEXES") + " RETURNED TO FOG." : "."));
+  print("THE WORLD IS RE-DRAWN FROM THE NEW TABLE: " +
+        live.map(function(r){return r.name;}).join(", ") + ".");
+  if(lost){
+    print("WHERE A TERRAIN WAS TAKEN AWAY, THE LAND FORGOT ITSELF: " +
+          lost + (lost===1?" HEX IS":" HEXES ARE") + " UNMAPPED AGAIN.");
+  }
+}
+
+/* ---------- config as a text file ----------------------------------
+   Block format, one field per line. ASCII art sits inside square
+   brackets so leading and trailing spaces survive any text editor,
+   and so art containing | or ] parses cleanly.                      */
+function serializeConfig(rows){
+  var out = [];
+  out.push("# HEXREALM TERRAIN CONFIG  --  HEXREALM-ADMIN_" + VERSION + ".CFG");
+  out.push("# WRITTEN BY HEXREALM v" + VERSION);
+  out.push("# SAVED " + new Date().toISOString().slice(0,19).replace("T"," "));
+  out.push("#");
+  out.push("# ONE BLOCK PER TERRAIN. THE SHARES ARE A RATIO, NOT PERCENTAGES.");
+  out.push("# ANYTHING IN SQUARE BRACKETS KEEPS ITS SPACES: THEY ARE PART OF");
+  out.push("# THE PICTURE. LINES STARTING WITH # ARE IGNORED.");
+  out.push("#");
+  out.push("# FIELDS:");
+  FIELDS.forEach(function(f){
+    out.push("#   " + (f.file + "        ").slice(0,8) +
+             (f.note ? f.note
+              : f.type === "int" ? f.min + " TO " + f.max
+                                 : f.len + " CHARACTERS" + (f.bracket ? ", IN BRACKETS" : "")) +
+             (f.fallback ? ", OPTIONAL" : ""));
+  });
+  out.push("");
+  return out.concat(terrainBlocks(rows)).join("\n");
+}
+
+/* The TERRAIN blocks on their own, with no file header. The config file
+   and the save file both write these, and one parser reads them back. */
+function terrainBlocks(rows){
+  var out = [];
+  rows.forEach(function(r){
+    out.push("TERRAIN");
+    FIELDS.forEach(function(f){
+      var v = r[f.id];
+      if(f.type === "flag") v = (v === "YES") ? "YES" : "NO";
+      out.push(("  " + (f.file + "       ").slice(0,7) +
+                (f.bracket ? "[" + v + "]" : v)).replace(/\s+$/,""));
+    });
+    out.push("");
+  });
+  return out;
+}
+
+function bracketed(v){
+  var a = v.indexOf("["), b = v.lastIndexOf("]");
+  return (a !== -1 && b > a) ? v.slice(a+1, b) : v.trim();
+}
+
+function parseConfig(text){
+  var lines = String(text).split(/\r?\n/);
+  var rows = [], cur = null, errs = [], sawStart = false;
+
+  function close(){
+    if(!cur) return;
+    var rec = makeRecord(cur);
+    if(!rec.name) errs.push("A TERRAIN BLOCK HAS NO NAME (LINE " + cur._line + ")");
+    else rows.push(rec);
+    cur = null;
+  }
+
+  for(var i=0;i<lines.length;i++){
+    var trimmed = lines[i].trim();
+    if(!trimmed || trimmed.charAt(0) === "#") continue;
+    if(/^terrain$/i.test(trimmed)){ close(); cur = { _line:i+1 }; continue; }
+
+    var m = trimmed.match(/^([A-Za-z]+)(?:[\s:=]+(.*))?$/);
+    if(!m){ errs.push("LINE " + (i+1) + " MAKES NO SENSE: " + trimmed.slice(0,30)); continue; }
+    if(!cur){ errs.push("LINE " + (i+1) + " SITS OUTSIDE ANY TERRAIN BLOCK"); continue; }
+
+    var f = FIELD_BY_FILE[m[1].toUpperCase()];
+    if(!f){ errs.push("LINE " + (i+1) + ": UNKNOWN FIELD " + m[1].toUpperCase()); continue; }
+
+    if(f.id === "start") sawStart = true;
+    var raw = (m[2] === undefined) ? "" : m[2];
+    var value = f.bracket ? bracketed(raw) : raw.trim();
+    if(f.type === "int" && !/^\d+$/.test(value.trim())){
+      errs.push("LINE " + (i+1) + ": " + f.file + " MUST BE A WHOLE NUMBER");
+      continue;
+    }
+    cur[f.id] = value;          // cleaning happens once, in makeRecord
+  }
+  close();
+  /* A file written before 1.14 has no START lines at all. It begins the
+     map on its town -- the first terrain whose name says town, city,
+     village, keep, hamlet or port, the same family ENCOUNTERS reads as a
+     town -- so an old table behaves the way a new default one does. A
+     file that writes START NO on every row means no start, and gets none. */
+  if(!sawStart){
+    for(var t=0;t<rows.length;t++){
+      if(TOWNISH.test(rows[t].name)){ rows[t].start = "YES"; break; }
+    }
+  }
+  if(oneStart(rows)) errs.push("MORE THAN ONE TERRAIN SAID START YES. THE FIRST OF THEM KEEPS IT");
+  return { rows:rows, errs:errs };
+}
+
+var TOWNISH = /TOWN|CITY|VILLAGE|KEEP|HAMLET|PORT/;
+
+/* At most one terrain is where the map begins. The first to claim it
+   keeps it; says whether anybody else had to give it up. */
+function oneStart(rows){
+  var seen = false, dropped = false;
+  rows.forEach(function(r){
+    if(r.start !== "YES") return;
+    if(seen){ r.start = ""; dropped = true; } else seen = true;
+  });
+  return dropped;
+}
+/* The two places a map can begin: where a party sets out, and where a
+   band is. Found by name, so a table that calls them VILLAGE and YURTS
+   switches just the same. */
+var CAMPISH = /CAMP|TENT|YURT/;
+function firstLike(re){
+  for(var i=0;i<TERRAIN.length;i++) if(re.test(TERRAIN[i].name)) return TERRAIN[i];
+  return null;
+}
+function isCampish(t){ return !!t && CAMPISH.test(t.name); }
+function aOrAn(name){ return (/^[AEIOU]/.test(name) ? "AN " : "A ") + name; }
+
+/* Make `want` the start. The map already laid keeps its shape: if its
+   first hex is the old start, that one hex is struck and the new start
+   set in its place, and everything around it stays. ROLL deals the
+   country afresh around it. True when the first hex was swapped. */
+function setStart(want){
+  var old = startTerrain(), home = { q:0, r:0 }, swapped = false;
+  TERRAIN.forEach(function(t){ t.start = (want && t.key === want.key) ? "YES" : ""; });
+  if(want && old && board["0,0"] === old.key && old.key !== want.key){
+    setCell(home, want.key);
+    freshKeys["0,0"] = 1;
+    swapped = true;
+  }
+  /* an open console shows the table: tick the same row there, and leave
+     any other edit in it alone */
+  if(!elAdmin.hidden){
+    Array.prototype.forEach.call(elRows.children, function(row){
+      var box = row.querySelector("input.start");
+      if(box) box.checked = !!want && row._get().origin === want.key;
+    });
+  }
+  return swapped;
+}
+
+/* START on its own swaps town for camp and camp for town; START and a
+   name begins on that terrain. */
+function switchStart(word){
+  var cur = startTerrain(), want = null;
+  if(word){
+    var w = word.trim().toUpperCase();
+    want = TERRAIN.filter(function(t){ return t.name === w; })[0] ||
+           (CAMPISH.test(w) ? firstLike(CAMPISH) : TOWNISH.test(w) ? firstLike(TOWNISH) : null);
+    if(!want){ print("THERE IS NO " + w + " IN THE TABLE TO BEGIN ON."); return; }
+  } else {
+    want = isCampish(cur) ? firstLike(TOWNISH) : firstLike(CAMPISH);
+    if(!want){
+      print(isCampish(cur) ? "THERE IS NO TOWN IN THE TABLE TO BEGIN ON."
+                           : "THERE IS NO CAMP IN THE TABLE. ADD ONE IN ADMIN, OR LOAD THE DEFAULTS THERE.");
+      return;
+    }
+  }
+  if(cur && cur.key === want.key){ print("THE MAP ALREADY BEGINS ON " + aOrAn(want.name) + "."); return; }
+  var swapped = setStart(want);
+  paint(false);
+  if(swapped){
+    print("THE MAP NOW BEGINS ON " + aOrAn(want.name) + ". THE " + cur.name + " AT ITS MIDDLE IS STRUCK AND " +
+          aOrAn(want.name) + " SET IN ITS PLACE; THE LAND AROUND IT STAYS. ROLL TO DEAL THE COUNTRY AFRESH AROUND IT.");
+  } else {
+    print("THE NEXT REALM YOU LAY BEGINS ON " + aOrAn(want.name) + ". ROLL TO LAY ONE NOW.");
+  }
+}
+
+/* The key names where it would take you: [ CAMP ] on a town map,
+   [ TOWN ] on a camp map. */
+function refreshStartKey(){
+  var k = document.querySelector('[data-cmd="start"]');
+  if(!k) return;
+  var other = isCampish(startTerrain()) ? firstLike(TOWNISH) : firstLike(CAMPISH);
+  k.textContent = "[ " + (other ? other.name : "START") + " ]";
+}
+
+function startTerrain(){
+  for(var i=0;i<TERRAIN.length;i++) if(TERRAIN[i].start === "YES") return TERRAIN[i];
+  return null;
+}
+
+/* ==================================================================
+   SAVE DATA
+   The saved map stays a picture — it prints, it reads, it goes in a
+   folder with the session notes. The board is recorded underneath it in
+   comment lines, so the file is also complete: the terrain table travels
+   with the hexes, and a map saved before a table change still opens.
+
+   Cells are written as "q,r=index" against the terrain list in the same
+   block, so nothing depends on the picture's spacing surviving a text
+   editor, and nothing depends on tags being unique.
+================================================================== */
+var SAVE_START = "# === HEXREALM SAVE DATA ===";
+var SAVE_END   = "# === END SAVE DATA ===";
+
+function saveBlock(){
+  var index = {};
+  TERRAIN.forEach(function(t,i){ index[t.key] = i; });
+
+  var tokens = Object.keys(board).map(function(cell){
+    return cell + "=" + index[board[cell]];
+  }).filter(function(tok){ return tok.indexOf("undefined") === -1; });
+
+  var out = [];
+  out.push("");
+  out.push("#");
+  out.push("# EVERYTHING BELOW IS A COMMENT. IMPORT THIS FILE TO CARRY ON FROM");
+  out.push("# THIS BOARD: THE TERRAIN TABLE AND EVERY HEX ARE RECORDED IN IT.");
+  out.push("#");
+  out.push(SAVE_START);
+  terrainBlocks(TERRAIN.map(makeRecord)).forEach(function(l){
+    out.push(("# " + l).replace(/\s+$/,""));
+  });
+  for(var i=0;i<tokens.length;i+=6){
+    out.push("# CELLS " + tokens.slice(i, i+6).join(" "));
+  }
+  out.push(SAVE_END);
+  return out.join("\n");
+}
+
+/* saves and tables written before the American spelling are read the American way */
+function usSpelling(text){
+  return String(text).replace(/centred|centre|flavour|honour|harbour|colour|labelled|recognis|generalis|apologis|normalis|summaris|capitalis|neighbour|favour|behaviour|traveller|travelling|armoury|draught|defence/gi, function(w){
+    var m = { centred:"centered", centre:"center", flavour:"flavor", honour:"honor", harbour:"harbor", colour:"color", labelled:"labeled",
+      recognis:"recogniz", generalis:"generaliz", apologis:"apologiz", normalis:"normaliz", summaris:"summariz", capitalis:"capitaliz",
+      neighbour:"neighbor", favour:"favor", behaviour:"behavior", traveller:"traveler", travelling:"traveling", armoury:"armory",
+      draught:"draft", defence:"defense" }[w.toLowerCase()];
+    return w === w.toUpperCase() ? m.toUpperCase() : (w.charAt(0) === w.charAt(0).toUpperCase() ? m.charAt(0).toUpperCase() + m.slice(1) : m);
+  });
+}
+
+function looksLikeSave(text){ return String(text).indexOf(SAVE_START) !== -1; }
+
+function parseSave(text){
+  var lines = String(text).split(/\r?\n/);
+  var inside = false, cfg = [], cells = [], errs = [];
+
+  for(var i=0;i<lines.length;i++){
+    var line = lines[i];
+    if(!inside){ if(line.indexOf(SAVE_START) !== -1) inside = true; continue; }
+    if(line.indexOf(SAVE_END) !== -1) break;
+
+    var body = line.replace(/^#\s?/, "");        // the block is commented out
+    var m = body.match(/^\s*CELLS\s+(.*)$/i);
+    if(m){
+      m[1].split(/\s+/).forEach(function(tok){
+        if(!tok) return;
+        var c = tok.match(/^(-?\d+),(-?\d+)=(\d+)$/);
+        if(c) cells.push({ q:+c[1], r:+c[2], i:+c[3] });
+        else errs.push("CANNOT READ THE HEX " + tok);
+      });
+    } else {
+      cfg.push(body);
+    }
+  }
+
+  var parsed = parseConfig(cfg.join("\n"));
+  return { rows:parsed.rows, cells:cells, errs:errs.concat(parsed.errs) };
+}
+
+/* ==================================================================
+   SELFTEST
+   Assertions that run in the page, so a build can be checked on the
+   device it misbehaves on rather than only on a desk. Each test
+   returns null when it passes and a sentence when it fails.
+   PURE_TESTS touch only data; LIVE_TESTS touch the rendered page.
+================================================================== */
+function eq(got, want, label){
+  return (got === want) ? null
+    : label + ": EXPECTED " + JSON.stringify(want) + ", GOT " + JSON.stringify(got);
+}
+function near(got, want, slack, label){
+  return (Math.abs(got - want) <= slack) ? null
+    : label + ": EXPECTED WITHIN " + slack + " OF " + want + ", GOT " + got;
+}
+function countIn(text, needle){ return text.split(needle).length - 1; }
+
+/* Everything the map puts on screen: the hexes, and the ring of fog it
+   draws around them. It should be one connected picture. A far tile set
+   more than two hexes clear of the map has a fog ring that never meets
+   the map's own, so it is drawn marooned with undrawn black between --
+   which reads as a hole punched in the country rather than a peak on the
+   horizon. Nothing in the counts catches this; only the shape does. */
+function drawnInOnePiece(){
+  var drawn = {};
+  occupied().forEach(function(h){ drawn[kOf(h.q,h.r)] = h; });
+  fogSlots().forEach(function(h){ drawn[kOf(h.q,h.r)] = h; });
+  var keys = Object.keys(drawn);
+  if(!keys.length) return null;
+
+  var seen = {}, stack = [drawn[keys[0]]], reached = 0;
+  seen[keys[0]] = 1;
+  while(stack.length){
+    var c = stack.pop();
+    reached++;
+    neighborsOf(c).forEach(function(nb){
+      var k = kOf(nb.q, nb.r);
+      if(!(k in drawn) || seen[k]) return;
+      seen[k] = 1; stack.push(drawn[k]);
+    });
+  }
+  return (reached === keys.length) ? null
+    : "THE PICTURE IS IN PIECES -- " + reached + " HEXES JOINED OF " + keys.length;
+}
+function boardText(){
+  var s = compose(false), out = [];
+  for(var y=0;y<s.cv.h;y++) out.push(s.cv.line(y).chars.join(""));
+  return out.join("\n");
+}
+
+var PURE_TESTS = [
+{ name:"SCHEMA IS WELL FORMED", run:function(){
+    var ids = {}, files = {}, cols = {};
+    COLUMNS.forEach(function(c){ cols[c.cls] = 1; });
+    for(var i=0;i<FIELDS.length;i++){
+      var f = FIELDS[i];
+      if(ids[f.id])    return "DUPLICATE FIELD ID " + f.id;
+      if(files[f.file])return "DUPLICATE FILE KEY " + f.file;
+      if(!cols[f.col]) return f.id + " HAS NO COLUMN " + f.col;
+      ids[f.id] = files[f.file] = 1;
+    }
+    var blank = blankRecord();
+    for(var j=0;j<FIELDS.length;j++){
+      if(!(FIELDS[j].id in blank)) return "BLANK RECORD LACKS " + FIELDS[j].id;
+    }
+    return null;
+  }},
+
+{ name:"RECORDS CLEAN THEMSELVES", run:function(){
+    var r = makeRecord({ name:"a preposterously long name", w:"999", tag:"" });
+    return eq(r.name, "A PREPOSTE", "NAME")
+        || eq(r.w, 99, "SHARE CLAMP")
+        || eq(r.tag, "APR", "TAG FALLBACK")
+        || eq(makeRecord({name:"X", w:"nonsense"}).w, field("w").def, "SHARE DEFAULT");
+  }},
+
+{ name:"A SMALL REALM IS NOT ALWAYS THE SAME", run:function(){
+    /* with no start terrain: a start makes a realm of one the same on
+       purpose, and that is the next test */
+    var table = cloneDefaults();
+    table.forEach(function(t){ t.start = ""; });
+    loadTerrain(table);
+    var seen = {}, kinds = 0;
+    for(var i=0;i<200;i++){
+      newRealm(1);
+      var k = board["0,0"];
+      if(!seen[k]){ seen[k] = 1; kinds++; }
+    }
+    return (kinds > 1) ? null
+      : "200 ONE-TILE REALMS ALL CAME OUT " + byKey[Object.keys(seen)[0]].name;
+  }},
+
+{ name:"THE FIRST HEX IS THE START TERRAIN", run:function(){
+    loadTerrain(cloneDefaults());
+    var s = startTerrain();
+    if(!s || s.name !== "TOWN") return "THE DEFAULT TABLE STARTS ON " + (s ? s.name : "NOTHING");
+    var sizes = [1, 2, 7, 19, 24, 37, 61];
+    for(var i=0;i<sizes.length;i++){
+      for(var run=0; run<20; run++){
+        newRealm(sizes[i]);
+        if(board["0,0"] !== s.key) return "A REALM OF " + sizes[i] + " BEGAN ON " + byKey[board["0,0"]].name;
+      }
+    }
+    /* benched, it is still where the map begins, and is dealt nowhere else */
+    var table = cloneDefaults();
+    table.forEach(function(t){ if(t.name === "TOWN") t.w = 0; });
+    loadTerrain(table);
+    newRealm(40);
+    var c = tally();
+    if(board["0,0"] !== startTerrain().key) return "A BENCHED START WAS NOT LAID FIRST";
+    return eq(c[startTerrain().key], 1, "A BENCHED START DEALT BEYOND THE FIRST HEX");
+  }},
+
+{ name:"THE DEFAULT TABLE HAS A CAMP THAT IS NEVER DEALT", run:function(){
+    loadTerrain(cloneDefaults());
+    var camp = firstLike(CAMPISH);
+    if(!camp) return "THE DEFAULT TABLE HAS NO CAMP";
+    if(camp.w !== 0 || camp.far) return "THE CAMP HAS A SHARE OF " + shareOf(camp);
+    if(camp.start === "YES") return "THE DEFAULT TABLE BEGINS ON THE CAMP";
+    for(var run=0; run<20; run++){
+      newRealm(61);
+      if(tally()[camp.key]) return "A TOWN MAP OF 61 DEALT A CAMP";
+    }
+    return null;
+  }},
+
+{ name:"A CAMP START BEGINS THE MAP AND THE REST IS DEALT ROUND IT", run:function(){
+    loadTerrain(cloneDefaults());
+    var camp = firstLike(CAMPISH), town = firstLike(TOWNISH);
+    setStart(camp);
+    if(startTerrain() !== camp) return "THE START IS " + (startTerrain() ? startTerrain().name : "NOTHING");
+    var towns = 0, sizes = [1, 7, 19, 37, 61];
+    for(var i=0;i<sizes.length;i++){
+      for(var run=0; run<10; run++){
+        newRealm(sizes[i]);
+        if(board["0,0"] !== camp.key) return "A REALM OF " + sizes[i] + " BEGAN ON " + byKey[board["0,0"]].name;
+        var c = tally();
+        if(c[camp.key] !== 1) return "A REALM OF " + sizes[i] + " HAS " + c[camp.key] + " CAMPS";
+        if(sizes[i] === 61){
+          towns += c[town.key];
+          /* a benched start is not counted, so the land round it keeps
+             the town map's ratio: 60 hexes dealt as 60 */
+          var bad = near(c[town.key], (tileCount() - 1) * shareOf(town) / TOTAL_W, 1.5, "TOWNS ROUND A CAMP");
+          if(bad) return bad;
+        }
+      }
+    }
+    return towns ? null : "TEN CAMP MAPS OF 61 HAD NO TOWN IN THEM";
+  }},
+
+{ name:"START SWAPS TOWN AND CAMP IN PLACE", run:function(){
+    loadTerrain(cloneDefaults());
+    var camp = firstLike(CAMPISH), town = firstLike(TOWNISH);
+    newRealm(19);
+    var before = JSON.parse(JSON.stringify(board));
+    if(!setStart(camp)) return "THE FIRST HEX WAS NOT SWAPPED FOR A CAMP";
+    if(board["0,0"] !== camp.key) return "THE FIRST HEX IS " + byKey[board["0,0"]].name;
+    for(var k in before) if(k !== "0,0" && board[k] !== before[k]) return "THE HEX " + k + " CHANGED";
+    if(Object.keys(board).length !== Object.keys(before).length) return "THE MAP CHANGED SIZE";
+    var starts = TERRAIN.filter(function(t){ return t.start === "YES"; });
+    if(starts.length !== 1) return starts.length + " TERRAINS BEGIN THE MAP";
+    if(!setStart(town)) return "THE CAMP WAS NOT SWAPPED BACK";
+    if(board["0,0"] !== town.key) return "BACK AGAIN, THE FIRST HEX IS " + byKey[board["0,0"]].name;
+    /* a first hex that is not the start -- reshaped by hand -- is left be */
+    setCell({q:0,r:0}, TERRAIN[0].key);
+    if(setStart(camp)) return "A HAND-SHAPED FIRST HEX WAS SWAPPED";
+    return eq(board["0,0"], TERRAIN[0].key, "THE HAND-SHAPED FIRST HEX");
+  }},
+
+{ name:"A CAMP START TRAVELS IN A SAVE", run:function(){
+    loadTerrain(cloneDefaults());
+    var camp = firstLike(CAMPISH);
+    setStart(camp);
+    newRealm(7);
+    var back = parseSave(saveBlock());
+    var starts = back.rows.filter(function(r){ return r.start === "YES"; });
+    var home = back.cells.filter(function(c){ return c.q === 0 && c.r === 0; })[0];
+    return eq(starts.length, 1, "STARTS IN THE SAVE")
+        || eq(starts[0].name, camp.name, "THE SAVED START")
+        || eq(back.rows[home.i].name, camp.name, "THE SAVED FIRST HEX");
+  }},
+
+{ name:"ONE TERRAIN AT MOST BEGINS THE MAP", run:function(){
+    var rows = cloneDefaults();
+    rows[0].start = "YES";                         // FOREST claims it too, ahead of TOWN
+    var back = parseConfig(serializeConfig(rows));
+    var starts = back.rows.filter(function(r){ return r.start === "YES"; });
+    return eq(starts.length, 1, "STARTS AFTER A ROUND TRIP")
+        || eq(starts[0].name, "FOREST", "THE FIRST CLAIM KEEPS IT")
+        || (back.errs.length === 1 ? null : "TWO CLAIMS WERE NOT REPORTED");
+  }},
+
+{ name:"A TABLE FROM BEFORE 1.14 STARTS ON ITS TOWN", run:function(){
+    var old = ["TERRAIN","  NAME   MARSH","  SHARE  3","TERRAIN","  NAME   VILLAGE","  SHARE  1",
+               "TERRAIN","  NAME   HAMLET","  SHARE  1"].join("\n");
+    var r = parseConfig(old);
+    var none = parseConfig(serializeConfig(cloneDefaults().map(function(t){ t.start = ""; return t; })));
+    return eq(r.rows[1].start, "YES", "THE VILLAGE, THE FIRST TOWNISH NAME")
+        || eq(r.rows[2].start, "", "ONLY THE FIRST")
+        || eq(r.errs.length, 0, "COMPLAINTS ABOUT AN OLD FILE")
+        || eq(none.rows.filter(function(t){ return t.start === "YES"; }).length, 0, "A FILE SAYING NO EVERYWHERE");
+  }},
+
+{ name:"ALLOCATION KEEPS THE RATIO AT ANY SIZE", run:function(){
+    loadTerrain(cloneDefaults());
+    for(var trial=0; trial<40; trial++){
+      var n = 1 + Math.floor(Math.random() * 60);
+      newRealm(n);
+      var mapped = bodyCells().length;
+      if(mapped !== n) return "A REALM OF " + n + " MAPPED " + mapped + " HEXES";
+      var total = tileCount(), c = tally(), bad = null;
+      TERRAIN.forEach(function(t){
+        // a terrain's share is what it holds, near ground and far together
+        bad = bad || near(c[t.key], total * shareOf(t) / TOTAL_W, 1.5, t.name + " AT " + n + " TILES");
+      });
+      if(bad) return bad;
+    }
+    return null;
+  }},
+
+{ name:"RATIO IS EXACT AT ONE FULL SET", run:function(){
+    /* A full set of the mapped land is nearWeight() hexes; the horizon it
+       earns brings the whole realm to TOTAL_W. */
+    loadTerrain(cloneDefaults());
+    newRealm(nearWeight());
+    var c = tally(), bad = null;
+    TERRAIN.forEach(function(t){ bad = bad || eq(c[t.key], shareOf(t), t.name); });
+    return bad;
+  }},
+
+{ name:"RATIO HOLDS WHILE GROWING", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(1);
+    settle(fogSlots());
+    settle(fogSlots());
+    var c = tally(), n = tileCount(), bad = null;
+    TERRAIN.forEach(function(t){
+      bad = bad || near(c[t.key], n * shareOf(t) / TOTAL_W, 1, t.name + " AT " + n + " TILES");
+    });
+    return bad;
+  }},
+
+{ name:"HAND PLACEMENT IS COMPENSATED", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(1);
+    var forced = TERRAIN[TERRAIN.length-1];        // the rarest terrain
+    fogSlots().slice(0,3).forEach(function(h){ board[kOf(h.q,h.r)] = forced.key; });
+    settle(fogSlots());
+    settle(fogSlots());
+    var c = tally(), n = tileCount(), bad = null;
+    TERRAIN.forEach(function(t){
+      if(t.key === forced.key) return;             // the forced excess stays
+      bad = bad || near(c[t.key], n * shareOf(t) / TOTAL_W, 1, t.name + " ABSORBING THE FORCED TILES");
+    });
+    return bad;
+  }},
+
+{ name:"TILES TESSELLATE", run:function(){
+    // drawn in any order the shared edges must land on the same
+    // characters, so reversing the order cannot change the picture
+    loadTerrain(cloneDefaults());
+    newRealm(19);
+    var forward = boardText();
+    var cells = occupied().slice().reverse();
+    var pos = cells.map(charPos), minC = Infinity, minL = Infinity;
+    pos.forEach(function(p){ minC = Math.min(minC,p.c); minL = Math.min(minL,p.l); });
+    var maxC = -Infinity, maxL = -Infinity;
+    pos.forEach(function(p){ maxC = Math.max(maxC,p.c); maxL = Math.max(maxL,p.l); });
+    var cv = new Canvas((maxC-minC)+HW+3, (maxL-minL)+HH+2), out = [];
+    cells.forEach(function(h){
+      var pp = charPos(h);
+      drawHex(cv, pp.c-minC+1, pp.l-minL, byKey[board[kOf(h.q,h.r)]], false);
+    });
+    for(var y=0;y<cv.h;y++) out.push(cv.line(y).chars.join(""));
+    return eq(out.join("\n") === forward, true, "REVERSED DRAW ORDER MATCHES");
+  }},
+
+{ name:"EVERY TILE IS LABELED", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(19);
+    var bad = null, c;
+    setTileSize(false);
+    c = tally();
+    var full = boardText();
+    TERRAIN.forEach(function(t){
+      if(c[t.key]) bad = bad || eq(countIn(full, t.name), c[t.key], t.name + " ON FULL TILES");
+    });
+    setTileSize(true);
+    var small = boardText();
+    TERRAIN.forEach(function(t){
+      if(c[t.key]) bad = bad || eq(countIn(small, t.tag), c[t.key], t.tag + " ON SMALL TILES");
+    });
+    setTileSize(false);
+    return bad;
+  }},
+
+{ name:"SMALL TILES ARE NARROWER", run:function(){
+    newRealm(19);
+    setTileSize(false); var wide = compose(true).cv.w;
+    setTileSize(true);  var thin = compose(true).cv.w;
+    setTileSize(false);
+    return (thin < wide) ? null : "SMALL " + thin + " COLUMNS IS NOT UNDER FULL " + wide;
+  }},
+
+{ name:"A TABLE CHANGE KEEPS THE LAYOUT", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(19);
+    var before = Object.keys(board).sort();
+    var doomed = TERRAIN[0];                       // delete the commonest
+    var doomedCells = before.filter(function(c){ return board[c] === doomed.key; });
+    var remap = {};
+    TERRAIN.forEach(function(t){ if(t.key !== doomed.key) remap[t.key] = t.key; });
+    var lost = retermBoard(remap);
+
+    var after = Object.keys(board).sort();
+    var bad = eq(lost, doomedCells.length, "HEXES RETURNED TO FOG")
+           || eq(after.length, before.length - doomedCells.length, "HEXES REMAINING");
+    if(bad) return bad;
+    // every surviving hex kept its exact place
+    for(var i=0;i<after.length;i++){
+      if(before.indexOf(after[i]) === -1) return "A HEX MOVED: " + after[i];
+    }
+    // and the emptied ones are offered as fog again
+    var fog = fogSlots().map(function(h){ return kOf(h.q,h.r); });
+    for(var j=0;j<doomedCells.length;j++){
+      if(fog.indexOf(doomedCells[j]) === -1) return "A DELETED HEX IS NOT FOG: " + doomedCells[j];
+    }
+    return null;
+  }},
+
+{ name:"A BENCHED TERRAIN IS NEVER DEALT", run:function(){
+    var table = cloneDefaults();
+    table[0].w = 0;                                // bench the commonest
+    loadTerrain(table);
+    newRealm(40);
+    var c = tally();
+    return eq(c[TERRAIN[0].key], 0, TERRAIN[0].name + " DEALT WHILE BENCHED");
+  }},
+
+{ name:"THE SPIRAL IS A COMPACT BLOB", run:function(){
+    var sizes = [1,2,7,13,19,37,61];
+    for(var s=0;s<sizes.length;s++){
+      var n = sizes[s], cells = spiral(n), seen = {};
+      if(cells.length !== n) return "SPIRAL(" + n + ") GAVE " + cells.length + " CELLS";
+      for(var i=0;i<n;i++){
+        var k = kOf(cells[i].q, cells[i].r);
+        if(seen[k]) return "SPIRAL(" + n + ") REPEATS THE HEX " + k;
+        seen[k] = 1;
+        if(i === 0) continue;
+        // each hex must touch one already placed, or the map has islands
+        var touches = neighborsOf(cells[i]).some(function(nb){
+          return seen[kOf(nb.q, nb.r)];
+        });
+        if(!touches) return "SPIRAL(" + n + ") STRANDS THE HEX " + k;
+      }
+    }
+    return null;
+  }},
+
+{ name:"THE EXPORTED MAP IS TRIMMED AND FOGLESS", run:function(){
+    loadTerrain(cloneDefaults());
+    setTileSize(false);
+    newRealm(1); settle(fogSlots());          // a board with fog around it
+    var text = plainText(), lines = text.split("\n");
+
+    if(!lines.length || !lines[0].replace(/\s/g,"")) return "IT STARTS WITH A BLANK LINE";
+    if(!lines[lines.length-1].replace(/\s/g,"")) return "IT ENDS WITH A BLANK LINE";
+
+    var indent = Infinity;
+    lines.forEach(function(l){
+      if(l.replace(/\s/g,"")) indent = Math.min(indent, l.length - l.replace(/^ +/,"").length);
+    });
+    var bad = eq(indent, 0, "SHARED LEFT MARGIN");
+    if(bad) return bad;
+
+    for(var i=0;i<lines.length;i++){
+      if(/\s$/.test(lines[i])) return "LINE " + (i+1) + " HAS TRAILING SPACES";
+    }
+    // the picture that is saved is the board, not the fog around it
+    return eq(text.indexOf("?"), -1, "A ? IN THE EXPORTED MAP");
+  }},
+
+{ name:"THE EXPORTED MAP SHOWS EVERY TILE", run:function(){
+    loadTerrain(cloneDefaults());
+    setTileSize(false);
+    newRealm(19);
+    var text = plainText(), c = tally(), bad = null;
+    TERRAIN.forEach(function(t){
+      if(c[t.key]) bad = bad || eq(countIn(text, t.name), c[t.key], t.name + " IN THE EXPORT");
+    });
+    return bad;
+  }},
+
+{ name:"EVERY COMMAND IS REACHABLE AND DOCUMENTED", run:function(){
+    var help = helpLines().join("\n");
+    for(var i=0;i<COMMANDS.length;i++){
+      var c = COMMANDS[i];
+      if(!c.hidden && !c.help) return c.name + " HAS NO HELP LINE";
+      if(!c.hidden && help.indexOf(c.name) === -1) return c.name + " IS MISSING FROM HELP";
+
+      // an earlier pattern must not swallow a later command's own name
+      var word = c.name.toLowerCase();
+      if(word.charAt(0) === "<") continue;              // the number command
+      for(var j=0;j<i;j++){
+        if(COMMANDS[j].match.test(word)){
+          return c.name + " IS SHADOWED BY " + COMMANDS[j].name;
+        }
+      }
+      if(!c.match.test(word)) return c.name + " DOES NOT ANSWER TO ITS OWN NAME";
+    }
+    return null;
+  }},
+
+{ name:"THE CAPACITY RULE IS ENFORCED IN ONE PLACE", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(MAX_TILES);
+    var before = tileCount();
+    var spare = fogSlots()[0];
+    var added = setCell(spare, TERRAIN[0].key);        // the only door in
+    return eq(added, false, "SETCELL ON A FULL BOARD")
+        || eq(tileCount(), before, "TILES AFTER A REFUSED ADD")
+        || eq(settle(fogSlots()).length, 0, "SETTLE ON A FULL BOARD");
+  }},
+
+{ name:"A REMOVED HEX BECOMES FOG", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(19);
+    var cells = Object.keys(board).sort();
+    /* one from the middle of the mapped land. Taken from the whole board,
+       as it was until 1.14, it was now and then a peak out past the
+       frontier -- a hex with nothing beside it, whose hole nothing borders,
+       so the test failed about one run in fifteen for no fault of the code */
+    var body = bodyCells().map(function(h){ return kOf(h.q,h.r); }).sort();
+    var victim = parseK(body[Math.floor(body.length / 2)]);
+    var was = dropCell(victim);
+    if(!was) return "NOTHING WAS REMOVED";
+
+    var at = kOf(victim.q, victim.r);
+    var bad = eq(at in board, false, "THE HEX IS GONE FROM THE BOARD")
+           || eq(tileCount(), cells.length - 1, "TILES REMAINING");
+    if(bad) return bad;
+
+    // the hole is offered as fog, and no other hex moved
+    var fog = fogSlots().map(function(h){ return kOf(h.q,h.r); });
+    if(fog.indexOf(at) === -1) return "THE HOLE IS NOT OFFERED AS FOG";
+    var after = Object.keys(board);
+    for(var i=0;i<after.length;i++){
+      if(cells.indexOf(after[i]) === -1) return "A HEX MOVED: " + after[i];
+    }
+    return null;
+  }},
+
+{ name:"THE LAST HEX CANNOT BE REMOVED", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(1);
+    var only = occupied()[0];
+    return eq(dropCell(only), null, "REMOVING THE LAST HEX")
+        || eq(tileCount(), 1, "TILES LEFT");
+  }},
+
+{ name:"A REMOVED HEX CAN BE SURVEYED AGAIN", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(7);
+    var victim = occupied()[0];
+    dropCell(victim);
+    var n = tileCount();
+    settle([victim]);                           // survey the hole
+    return eq(tileCount(), n + 1, "TILES AFTER RE-SURVEYING THE HOLE")
+        || eq(kOf(victim.q,victim.r) in board, true, "THE HOLE IS FILLED");
+  }},
+
+{ name:"A SAVED MAP COMES BACK EXACTLY", run:function(){
+    var table = cloneDefaults();
+    table[0].art1 = " ~edited~ ";              // prove the table travels too
+    loadTerrain(table);
+    newRealm(1); settle(fogSlots()); settle(fogSlots());
+    var saved = JSON.parse(JSON.stringify(board));
+    var file  = saveBlock();
+
+    board = {}; loadTerrain(cloneDefaults());  // a fresh session
+    var res = parseSave(file);
+    if(res.errs.length) return "ERRORS READING THE SAVE: " + res.errs[0];
+    loadTerrain(res.rows);
+    board = {};
+    res.cells.forEach(function(c){
+      var t = TERRAIN[c.i];
+      if(t) board[kOf(c.q,c.r)] = t.key;
+    });
+    return eq(TERRAIN[0].art1, " ~edited~ ", "EDITED ART AFTER A LOAD")
+        || eq(JSON.stringify(board), JSON.stringify(saved), "THE BOARD AFTER A LOAD");
+  }},
+
+{ name:"A LOADED MAP CAN STILL GROW", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(7);
+    var res = parseSave(saveBlock());
+    board = {};
+    res.cells.forEach(function(c){ board[kOf(c.q,c.r)] = TERRAIN[c.i].key; });
+    var was = tileCount();
+    settle(fogSlots());
+    return (tileCount() > was) ? null : "THE BORDER WOULD NOT MOVE AFTER A LOAD";
+  }},
+
+{ name:"A CONFIG IS NOT MISTAKEN FOR A SAVE", run:function(){
+    return eq(looksLikeSave(serializeConfig(cloneDefaults())), false, "CONFIG SNIFFED AS A SAVE")
+        || eq(looksLikeSave(saveBlock()), true, "SAVE NOT RECOGNIZED");
+  }},
+
+{ name:"CONFIG ROUND TRIPS", run:function(){
+    var rows = cloneDefaults();
+    var back = parseConfig(serializeConfig(rows));
+    return eq(back.errs.length, 0, "ERRORS ON A CLEAN FILE")
+        || eq(JSON.stringify(back.rows), JSON.stringify(rows), "RECORDS AFTER A ROUND TRIP");
+  }},
+
+{ name:"A CONFIG WITHOUT A TAG STILL LOADS", run:function(){
+    var old = ["TERRAIN","  NAME   SWAMP","  SHARE  3",
+               "  TOP    [~~ ~~ ~~]","  BODY   [ ,, ,, ,, ]"].join("\n");
+    var r = parseConfig(old);
+    return eq(r.rows.length, 1, "ROWS")
+        || eq(r.rows[0].tag, "SWA", "DERIVED TAG")
+        || eq(r.rows[0].art0, "~~ ~~ ~~", "ART KEPT ITS SPACES");
+  }},
+
+{ name:"A BROKEN CONFIG IS REPORTED, NOT SWALLOWED", run:function(){
+    var bad = ["TERRAIN","  SHARE  x","TERRAIN","  NAME  RUINS",
+               "  SHARE 2","  NOPE  1"].join("\n");
+    var r = parseConfig(bad);
+    return eq(r.rows.length, 1, "ONLY THE GOOD BLOCK SURVIVES")
+        || (r.errs.length >= 3 ? null : "EXPECTED AT LEAST 3 COMPLAINTS, GOT " + r.errs.length);
+  }},
+
+{ name:"ART KEEPS ITS EDGE SPACES THROUGH A ROUND TRIP", run:function(){
+    var rows = [makeRecord({ name:"EDGE", w:1, art0:"  ab    ", art1:" c      d " })];
+    var back = parseConfig(serializeConfig(rows));
+    return eq(back.rows[0].art0, "  ab    ", "LEADING AND TRAILING SPACES")
+        || eq(back.rows[0].art1, " c      d ", "BODY SPACES");
+  }},
+
+{ name:"A GAP IS READ THE WAY IT IS WRITTEN", run:function(){
+    return eq(cleanBand("1-3"), "1-3", "A PLAIN GAP")
+        || eq(cleanBand("2"), "2", "A SINGLE GAP")
+        || eq(cleanBand(" 1 - 3 "), "1-3", "A GAP WITH ROOM AROUND IT")
+        || eq(cleanBand("3-1"), "1-3", "A GAP WRITTEN BACKWARDS")
+        || eq(cleanBand(""), "", "NO GAP AT ALL")
+        || eq(cleanBand("FAR"), "", "A GAP THAT IS NOT A NUMBER")
+        || eq(bandOf({ gap:"1-3" }).max, 3, "THE FAR SIDE OF A GAP")
+        || eq(bandOf({ gap:"" }), null, "A BLANK GAP")
+        || eq(farOf({ w:1, far:0, gap:"1-3" }), null, "A GAP WITH NO SHARE BEHIND IT")
+        || eq(farOf({ w:1, far:2, gap:"" }), null, "A SHARE WITH NOWHERE TO STAND");
+  }},
+
+{ name:"FAR TILES STAND CLEAR OF THE MAP", run:function(){
+    /* The whole point. A far tile is land you can see across ground you
+       have not crossed, so it must have fog on every side of it and sit
+       the distance out that its terrain asked for -- not against the
+       coast, and not lost somewhere over the horizon. */
+    loadTerrain(cloneDefaults());
+    var sizes = [19, 61, 169], seen = 0;
+    for(var s=0;s<sizes.length;s++){
+      var n = sizes[s];
+      newRealm(n);
+      if(bodyCells().length !== n) return "A REALM OF " + n + " MAPPED " + bodyCells().length;
+
+      var body = nearCells();
+      var away = occupied().filter(function(h){ return farCells[kOf(h.q,h.r)]; });
+      if(!away.length) return "NOTHING STOOD BEYOND THE FRONTIER ON A REALM OF " + n;
+      seen += away.length;
+
+      for(var i=0;i<away.length;i++){
+        var h = away[i], t = terrainAt(h), band = bandOf(t);
+        if(!band) return t.name + " WAS PUT BEYOND THE FRONTIER WITHOUT ASKING";
+        if(neighborsOf(h).some(function(nb){ return hasCell(nb); })){
+          return t.name + " HAS LAND AGAINST ITS SHOULDER; THAT IS A COAST, NOT A DISTANCE";
+        }
+        var d = Infinity;
+        for(var j=0;j<body.length;j++) d = Math.min(d, hexDist(body[j], h));
+        var gap = d - 1;
+        if(gap < band.min || gap > band.max){
+          return t.name + " STANDS " + gap + " HEXES OUT WHERE THE TABLE SAYS " + t.gap;
+        }
+      }
+    }
+    return seen ? null : "NO FAR TILE WAS EVER LAID";
+  }},
+
+{ name:"MOUNTAINS ARE ONLY EVER SEEN AT A DISTANCE", run:function(){
+    /* A mountain is visible long before you reach it, so one should never
+       simply turn up underfoot as the map is drawn. It keeps its whole
+       share -- SHARE 0 with FAR 3 rather than a smaller presence -- so
+       the country has just as much mountain in it as before, all of it
+       out where you can see it coming. */
+    loadTerrain(cloneDefaults());
+    var mtn = TERRAIN.filter(function(t){ return t.name === "MOUNTAINS"; })[0];
+    if(!mtn) return "THE DEFAULT TABLE HAS NO MOUNTAINS";
+    if(!farOf(mtn)) return "MOUNTAINS DO NOT STAND BEYOND THE FRONTIER";
+    if(mtn.w !== 0) return "MOUNTAINS STILL TAKE A SHARE OF THE MAPPED LAND";
+    if(shareOf(mtn) !== 3) return "MOUNTAINS NO LONGER COME UP AS OFTEN AS THEY DID";
+
+    var away = 0;
+    for(var run=0; run<4; run++){
+      newRealm(127);
+      var cells = occupied();
+      for(var i=0;i<cells.length;i++){
+        if(terrainAt(cells[i]).key !== mtn.key) continue;
+        if(!farCells[kOf(cells[i].q, cells[i].r)]) return "A MOUNTAIN WAS LAID ON THE MAP ITSELF";
+        away++;
+      }
+    }
+    if(!away) return "NO MOUNTAIN EVER APPEARED BEYOND THE FRONTIER";
+
+    // and growing the border never deals one onto near ground either
+    newRealm(19);
+    for(var g=0; g<4; g++){
+      settle(growSlots());
+      var now = occupied();
+      for(var j=0;j<now.length;j++){
+        if(terrainAt(now[j]).key !== mtn.key) continue;
+        if(!farCells[kOf(now[j].q, now[j].r)]) return "GROWING DEALT A MOUNTAIN ONTO THE MAP";
+      }
+    }
+    return null;
+  }},
+
+{ name:"A DISTANT TERRAIN KEEPS THE FREQUENCY IT ALWAYS HAD", run:function(){
+    /* Moving mountains off the map must not make them scarcer. The whole
+       share went to FAR, so the odds are what they were. */
+    loadTerrain(cloneDefaults());
+    var mtn = TERRAIN.filter(function(t){ return t.name === "MOUNTAINS"; })[0];
+    var sizes = [61, 127];
+    for(var s=0;s<sizes.length;s++){
+      var n = sizes[s], seen = 0, drawn = 0, runs = 5;
+      for(var run=0; run<runs; run++){
+        newRealm(n);
+        drawn += tileCount();
+        occupied().forEach(function(h){ if(terrainAt(h).key === mtn.key) seen++; });
+      }
+      var got = seen / drawn, want = shareOf(mtn) / TOTAL_W;
+      if(Math.abs(got - want) > 0.02){
+        return "MOUNTAINS CAME TO " + (100*got).toFixed(1) + "% OF A REALM OF " + n +
+               " WHERE THE TABLE SAYS " + (100*want).toFixed(1) + "%";
+      }
+    }
+    return null;
+  }},
+
+{ name:"THE MAP IS DRAWN AS ONE PICTURE", run:function(){
+    /* The complaint that produced this: a mountain set three hexes clear
+       of the map was drawn with a band of undrawn black between it and
+       everything else. The counts were all correct -- the realm was the
+       right size, the gap was inside its band, nothing was touching.
+       Only the picture was wrong. */
+    loadTerrain(cloneDefaults());
+    var sizes = [19, 37, 61, 91];
+    for(var s=0;s<sizes.length;s++){
+      newRealm(sizes[s]);
+      var bad = drawnInOnePiece();
+      if(bad) return "A REALM OF " + sizes[s] + ": " + bad;
+    }
+    // and it stays one picture as the border is pushed out
+    newRealm(37);
+    for(var g=0; g<3; g++){
+      settle(growSlots());
+      var still = drawnInOnePiece();
+      if(still) return "AFTER " + (g+1) + " GROWS: " + still;
+    }
+    return null;
+  }},
+
+{ name:"THE MAPPED REALM IS THE SIZE YOU ASKED FOR", run:function(){
+    /* The horizon is laid on top of the realm, not carved out of it.
+       Carved out, a realm of 61 mapped only 54 hexes -- and 61 is a
+       complete hexagon where 54 is not, so the outer ring came up seven
+       short and the map had a visible bite out of its edge. */
+    loadTerrain(cloneDefaults());
+    function ringOf(c){ return (Math.abs(c.q) + Math.abs(c.q + c.r) + Math.abs(c.r)) / 2; }
+
+    var whole = [1, 7, 19, 37, 61, 91, 127];
+    for(var i=0;i<whole.length;i++){
+      var n = whole[i];
+      newRealm(n);
+      var blob = bodyCells();
+      if(blob.length !== n) return "A REALM OF " + n + " MAPPED " + blob.length + " HEXES";
+
+      var edge = 0;
+      blob.forEach(function(c){ edge = Math.max(edge, ringOf(c)); });
+      var out = blob.filter(function(c){ return ringOf(c) === edge; }).length;
+      var want = edge === 0 ? 1 : 6 * edge;
+      if(out !== want){
+        return "A REALM OF " + n + " HAS " + out + " HEXES IN ITS OUTER RING, NOT " + want;
+      }
+    }
+    // an in-between size may be ragged; it just has to be the size asked for
+    newRealm(50);
+    return eq(bodyCells().length, 50, "A REALM OF 50");
+  }},
+
+{ name:"A TERRAIN WITH NO FAR SHARE NEVER LEAVES THE MAP", run:function(){
+    loadTerrain(cloneDefaults());
+    for(var run=0; run<4; run++){
+      newRealm(91);
+      var keys = Object.keys(board);
+      for(var i=0;i<keys.length;i++){
+        if(!farCells[keys[i]]) continue;
+        var t = byKey[board[keys[i]]];
+        if(!farOf(t)) return t.name + " WAS PUT BEYOND THE FRONTIER WITHOUT ASKING";
+      }
+    }
+    return null;
+  }},
+
+{ name:"FAR AND GAP ROUND TRIP THROUGH A FILE", run:function(){
+    var rows = [
+      makeRecord({ name:"PEAKS", w:1, far:2, gap:"1-3" }),
+      makeRecord({ name:"ISLE",  w:0, far:1, gap:"2" }),
+      makeRecord({ name:"PLAIN", w:4 })
+    ];
+    var back = parseConfig(serializeConfig(rows));
+    if(back.errs.length) return "ERRORS ON A CLEAN FILE: " + back.errs[0];
+    return eq(back.rows.length, 3, "THE BLOCKS THAT SURVIVED")
+        || eq(back.rows[0].far, 2, "A FAR SHARE")
+        || eq(back.rows[0].gap, "1-3", "A GAP")
+        || eq(back.rows[1].gap, "2", "A SINGLE GAP")
+        || eq(back.rows[2].far, 0, "A TERRAIN THAT STAYS ON THE MAP")
+        || eq(back.rows[2].gap, "", "AND NAMES NO GAP");
+  }},
+
+{ name:"A REALM ALWAYS HAS GROUND UNDERFOOT", run:function(){
+    /* On a realm of one the whole deal can fall to a terrain that mostly
+       stands beyond the frontier, and the entire realm went out there --
+       leaving the origin holding a hex with no terrain in it, filtered
+       silently out of the save, and the map floating off to one side. */
+    loadTerrain(cloneDefaults());
+    for(var run=0; run<200; run++){
+      newRealm(1);
+      if(tileCount() !== 1) return "A REALM OF ONE CAME OUT AT " + tileCount();
+      var only = occupied()[0];
+      if(!terrainAt(only)) return "THE ONLY HEX OF A ONE-TILE REALM HAS NO TERRAIN";
+      if(farCells[kOf(only.q, only.r)]){
+        return "A REALM OF ONE PUT ITS ONLY HEX BEYOND THE FRONTIER";
+      }
+    }
+    for(var n=1;n<=8;n++){
+      newRealm(n);
+      var all = occupied();
+      if(!all.length) return "A REALM OF " + n + " CAME OUT EMPTY";
+      for(var i=0;i<all.length;i++){
+        if(!terrainAt(all[i])) return "A REALM OF " + n + " LEFT A HEX WITH NO TERRAIN";
+      }
+      if(!bodyCells().length) return "A REALM OF " + n + " HAS NO BODY TO STAND ON";
+    }
+    return eq(spiral(0).length, 0, "A SPIRAL OF NOTHING");
+  }},
+
+{ name:"GROWING DOES NOT RING A PEAK IT HAS NOT REACHED", run:function(){
+    /* GROW pushes the border of the land you are standing on. Given the
+       whole frontier it would walk around a distant peak as well, draw a
+       realm of its own about it, and join the two together -- which is
+       the opposite of a horizon. */
+    loadTerrain(cloneDefaults());
+    resetBoard();
+    spiral(7).forEach(function(h){ setCell(h, TERRAIN[0].key); });
+    var peak = { q:5, r:0 };                    // three empty hexes clear of it
+    setCell(peak, TERRAIN[4].key);
+    farCells[kOf(peak.q, peak.r)] = 1;
+
+    if(bodyCells().length !== 7) return "THE BODY CAME TO " + bodyCells().length + " HEXES, NOT 7";
+
+    var wide = fogSlots(), grow = growSlots();
+    if(!(grow.length < wide.length)) return "GROWING OFFERS EVERY HEX THE MAP DRAWS";
+    for(var i=0;i<grow.length;i++){
+      if(hexDist(grow[i], peak) <= 1) return "GROWING WOULD LAY A TILE AGAINST THE PEAK";
+    }
+
+    settle(grow);
+    if(neighborsOf(peak).some(function(n){ return hasCell(n); })){
+      return "A GROW RINGED THE PEAK ANYWAY";
+    }
+    if(terrainAt(peak).key !== TERRAIN[4].key) return "THE PEAK DID NOT STAY PUT";
+
+    // once the land arrives beside it, it is ordinary ground again
+    setCell({ q:3, r:0 }, TERRAIN[0].key);
+    setCell({ q:4, r:0 }, TERRAIN[0].key);
+    var joined = bodyCells().some(function(h){ return h.q === peak.q && h.r === peak.r; });
+    if(!joined) return "A PEAK THE MAP HAS REACHED IS STILL NOT PART OF THE BODY";
+    var after = growSlots();
+    if(!after.some(function(h){ return hexDist(h, peak) === 1; })){
+      return "A PEAK THE MAP HAS REACHED IS STILL BEING GROWN AROUND";
+    }
+    return null;
+  }},
+
+{ name:"THE BODY IS WORKED OUT FROM THE BOARD, NOT FROM A MARK", run:function(){
+    /* farCells is not written to a save, so the body has to be readable
+       from the hexes alone or a reloaded map would grow differently. */
+    loadTerrain(cloneDefaults());
+    resetBoard();
+    spiral(19).forEach(function(h){ setCell(h, TERRAIN[0].key); });
+    setCell({ q:7, r:0 }, TERRAIN[4].key);
+    farCells = {};                              // as if the map had been reopened
+
+    var body = bodyCells();
+    if(body.length !== 19) return "THE BODY CAME TO " + body.length + " HEXES, NOT 19";
+    if(body.some(function(h){ return h.q === 7 && h.r === 0; })){
+      return "A HEX WITH NOTHING BESIDE IT WAS COUNTED AS PART OF THE BODY";
+    }
+    var grow = growSlots();
+    for(var i=0;i<grow.length;i++){
+      if(hexDist(grow[i], { q:7, r:0 }) <= 1) return "A RELOADED MAP WOULD RING THE PEAK";
+    }
+    return null;
+  }}
+];
+
+var LIVE_TESTS = [
+{ name:"THE SCREEN IS LIGHT, DARK OR GREEN, AND EVERY COLOR FOLLOWS IT", run:function(rng){
+    var was = theme, root = document.documentElement;
+    try {
+      var looks = {};
+      for(var i=0;i<THEMES.length;i++){
+        setTheme(THEMES[i], false);
+        var cs = getComputedStyle(root), bs = getComputedStyle(document.getElementById("screen"));
+        var fg = cs.getPropertyValue("--fg").trim(), bg = cs.getPropertyValue("--bg").trim();
+        if(!fg || !bg || fg === bg) return THEMES[i] + " HAS NO FOREGROUND AGAINST ITS SCREEN";
+        looks[THEMES[i]] = fg + "/" + bg + "/" + bs.backgroundColor;
+        if(document.getElementById("themeKey").textContent.indexOf(THEMES[i]) === -1) return "THE KEY DOES NOT SAY " + THEMES[i];
+      }
+      if(looks.DARK === looks.LIGHT || looks.DARK === looks.GREEN || looks.LIGHT === looks.GREEN) return "TWO SCREENS LOOK ALIKE";
+      /* no color is written into the style except as a theme's own */
+      var css = Array.prototype.map.call(document.querySelectorAll("style"), function(x){ return x.textContent; }).join("\n")
+                  .replace(/:root(\[data-theme="[a-z]+"\])?\{[^}]*\}/g, "").replace(/:root\[data-theme="green"\] body\{[^}]*\}/, "");
+      var stray = css.match(/#[0-9a-fA-F]{3,6}\b|rgba?\(\s*\d/);
+      if(stray) return "A COLOR IS WRITTEN OUTSIDE THE THEMES: " + stray[0];
+      var sc = COMMANDS.filter(function(c){ return c.name === "SCREEN"; })[0];
+      if(!sc) return "THERE IS NO SCREEN COMMAND";
+      var g = "screen green".match(sc.match), c0 = "screen".match(sc.match);
+      if(!g || g[1] !== "green" || !c0 || c0[1]) return "SCREEN DOES NOT READ A THEME";
+      return null;
+    } finally { setTheme(was, false); }
+  }},
+
+
+{ name:"THE MAP FITS THE FRAME", run:function(){
+    var wasFit = fitMode;
+    fitMode = true;
+    newRealm(37);
+    paint(false);
+    var m = lastMetrics;
+    fitMode = wasFit;
+    if(!m) return "NOTHING WAS MEASURED";
+    return (m.drawn <= m.avail + 1) ? null
+      : "DRAWN " + Math.round(m.drawn) + "PX INTO " + Math.round(m.avail) + "PX OF ROOM";
+  }},
+
+{ name:"A HEX CAN BE PLACED AND REMOVED BY HAND", run:function(){
+    // this is the path the picker takes; nothing else exercises it
+    newRealm(7);
+    paint(false);
+    var slot = fogSlots()[0];
+    if(!placeTile(slot, TERRAIN[0].key, true)) return "PLACING BY HAND WAS REFUSED";
+    var put = terrainAt(slot);
+    if(!put || put.key !== TERRAIN[0].key) return "THE WRONG TERRAIN WAS PLACED";
+    removeTile(slot);
+    return eq(hasCell(slot), false, "THE HEX AFTER REMOVAL");
+  }},
+
+{ name:"A HIT TARGET SITS ON EVERY HEX", run:function(){
+    newRealm(7);
+    paint(false);
+    var scene = lastScene;
+    var want = scene.occ.length + scene.fog.length;
+    return eq(elHits.children.length, want, "HIT TARGETS");
+  }},
+
+{ name:"HIT TARGETS LINE UP WITH THE TEXT", run:function(){
+    newRealm(7);
+    paint(false);
+    var h = lastScene.occ[0], o = lastScene.originOf(h);
+    var d = elHits.children[0];
+    return near(parseFloat(d.style.left), o.x * lastMetrics.cw, 1, "FIRST HIT LEFT")
+        || near(parseFloat(d.style.top),  o.y * lastMetrics.lh, 1, "FIRST HIT TOP");
+  }},
+
+{ name:"THE START KEY NAMES WHERE IT WOULD TAKE YOU", run:function(){
+    loadTerrain(cloneDefaults());
+    newRealm(7);
+    var k = document.querySelector('[data-cmd="start"]');
+    run("start");
+    if(!isCampish(startTerrain())) return "THE KEY'S COMMAND DID NOT BEGIN THE MAP ON A CAMP";
+    if(!isCampish(byKey[board["0,0"]])) return "THE KEY'S COMMAND LEFT THE FIRST HEX A " + byKey[board["0,0"]].name;
+    if(k.textContent !== "[ TOWN ]") return "ON A CAMP MAP THE KEY READS " + k.textContent;
+    run("start town");
+    if(k.textContent !== "[ CAMP ]") return "ON A TOWN MAP THE KEY READS " + k.textContent;
+    return eq(startTerrain().name, "TOWN", "START TOWN");
+  }},
+
+{ name:"THE GROW COMMAND LEAVES A DISTANT PEAK ALONE", run:function(){
+    /* The helper being right is not the same as the command using it.
+       This walks the real path: growRing, as the key and the word both
+       reach it. */
+    loadTerrain(cloneDefaults());
+    resetBoard();
+    spiral(7).forEach(function(h){ setCell(h, TERRAIN[0].key); });
+    var peak = { q:5, r:0 };
+    setCell(peak, TERRAIN[4].key);
+    farCells[kOf(peak.q, peak.r)] = 1;
+    paint(true);
+
+    var before = tileCount();
+    growRing();
+    if(tileCount() <= before) return "GROW DID NOT PUSH THE BORDER AT ALL";
+    if(neighborsOf(peak).some(function(n){ return hasCell(n); })){
+      return "GROW RINGED A PEAK THE MAP HAS NOT REACHED";
+    }
+    return eq(terrainAt(peak).key, TERRAIN[4].key, "THE PEAK AFTER A GROW");
+  }}
+];
+
+/* The runner. It was missing: the SELFTEST command has always called
+   selftest(), and nothing has ever defined it, so the thirty-odd
+   assertions below had never once run. Both sets lay realms of their own
+   and several swap the terrain table out from under themselves, so the
+   map you were looking at is taken down first and put back afterwards.
+   A diagnosis that costs you your world is a poor trade. */
+function selftest(){
+  var keepTerrain = TERRAIN.map(makeRecord);
+  var keepBoard   = JSON.stringify(board);
+  var keepFresh   = JSON.stringify(freshKeys);
+  var keepFit     = fitMode;
+  var keepCompact = compactMode;
+
+  var results = [], failed = 0;
+  PURE_TESTS.concat(LIVE_TESTS).forEach(function(t){
+    var err;
+    try { err = t.run(); }
+    catch(e){ err = "THREW " + ((e && e.message) ? e.message : String(e)); }
+    if(err) failed++;
+    results.push({ name:t.name, err:err || null });
+  });
+
+  loadTerrain(keepTerrain);
+  board     = JSON.parse(keepBoard);
+  freshKeys = JSON.parse(keepFresh);
+  fitMode   = keepFit;
+  setTileSize(keepCompact);
+  paint(true);
+
+  print("SELFTEST  --  HEXREALM v" + VERSION);
+  results.forEach(function(r){
+    print("  " + (r.err ? "FAIL  " : "PASS  ") + r.name +
+          (r.err ? "\n        " + r.err : ""));
+  });
+  print((results.length - failed) + " PASSED, " + failed + " FAILED.");
+}
+
+function currentRows(){
+  if(!elAdmin.hidden && elRows.children.length) return readRows();
+  return TERRAIN.map(makeRecord);
+}
+
+function configFileName(){ return "hexrealm-admin_" + VERSION + ".cfg"; }
+
+function exportConfig(){
+  var rows = currentRows();
+  var blob = new Blob([serializeConfig(rows)], {type:"text/plain;charset=utf-8"});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url; a.download = configFileName();
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 800);
+  msg("CONFIG WRITTEN TO " + configFileName().toUpperCase());
+  print("THE TERRAIN TABLE IS COPIED OUT TO " + configFileName().toUpperCase());
+}
+
+/* A saved map replaces the board and the terrain table together: the
+   two were saved as one thing and only make sense as one thing. */
+function ingestSave(text, source){
+  text = usSpelling(text);
+  var res = parseSave(text);
+  if(!res.rows.length || !res.cells.length){
+    msg("THAT FILE CARRIES NO BOARD I CAN READ.");
+    print("THE SAVE DATA IN THAT FILE IS MISSING OR DAMAGED.");
+    return;
+  }
+  loadTerrain(res.rows);
+
+  resetBoard();
+  var placed = 0, orphans = 0;
+  res.cells.forEach(function(c){
+    var t = TERRAIN[c.i];
+    if(!t){ orphans++; return; }
+    if(setCell({q:c.q, r:c.r}, t.key)) placed++;
+  });
+  if(!placed){
+    print("THAT SAVE HELD NO HEXES I COULD PLACE.");
+    return;
+  }
+
+  freshKeys = {};
+  paint(true);
+  if(!elAdmin.hidden) fillRows(adminRows());
+
+  var note = "RESTORED " + placed + (placed===1?" HEX":" HEXES") + " AND " +
+             TERRAIN.length + " TERRAIN" + (TERRAIN.length===1?"":"S") +
+             " FROM " + source + ".";
+  msg(note);
+  print("THE OLD MAP IS UNROLLED AGAIN. " + placed +
+        (placed===1?" HEX":" HEXES") + ", JUST AS YOU LEFT " +
+        (placed===1?"IT":"THEM") + ".");
+  print("CARRY ON: CLICK THE OUTER TILES, OR GROW, TO PUSH THE BORDER FURTHER.");
+  if(orphans) print("  " + orphans + " HEX RECORD" + (orphans===1?"":"S") +
+                    " NAMED A TERRAIN THAT IS NOT IN THE FILE, AND WERE LEFT AS FOG.");
+  res.errs.slice(0,3).forEach(function(e){ print("  " + e); });
+}
+
+function ingest(text, source){
+  text = usSpelling(text);
+  var res = parseConfig(text);
+  if(!res.rows.length){
+    msg("NOTHING USABLE IN THAT FILE. EXPECTED 'TERRAIN' BLOCKS.");
+    print("THAT SCROLL IS ILLEGIBLE. NO TERRAIN BLOCKS FOUND.");
+    return;
+  }
+  fillRows(res.rows);
+  applyConfig();
+  var note = "LOADED " + res.rows.length + " TERRAIN" + (res.rows.length===1?"":"S") +
+             " FROM " + source + ".";
+  if(res.errs.length){
+    note += "  " + res.errs.length + " LINE" + (res.errs.length===1?"":"S") + " SKIPPED.";
+    res.errs.slice(0,3).forEach(function(e){ print("  " + e); });
+  }
+  msg(note);
+  print(note);
+}
+
+var elCfgFile = document.getElementById("cfgfile");
+/* One door for both kinds of file: a saved map carries its board, a
+   config carries only a table, and the file says which it is. */
+function readImportedFile(file){
+  if(!file) return;
+  var fr = new FileReader();
+  fr.onload = function(){
+    var text = fr.result, name = file.name.toUpperCase();
+    if(looksLikeSave(text)) ingestSave(text, name);
+    else                    ingest(text, name);
+  };
+  fr.onerror = function(){ announce("THAT FILE COULD NOT BE READ."); };
+  fr.readAsText(file);
+}
+elCfgFile.addEventListener("change", function(){
+  readImportedFile(elCfgFile.files && elCfgFile.files[0]);
+  elCfgFile.value = "";
+});
+
+// drop a config straight onto the console
+["dragenter","dragover"].forEach(function(ev){
+  elAdmin.addEventListener(ev, function(e){
+    e.preventDefault(); elAdmin.classList.add("dropping");
+  });
+});
+["dragleave","drop"].forEach(function(ev){
+  elAdmin.addEventListener(ev, function(e){
+    e.preventDefault(); elAdmin.classList.remove("dropping");
+  });
+});
+elAdmin.addEventListener("drop", function(e){
+  var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if(f) readImportedFile(f);
+});
+
+/* ==================================================================
+   HAND PLACEMENT
+   Reached only by right-click (or ctrl-click, or long-press) on a hex.
+   A hand-placed tile is counted like any other, so the dealer — which
+   always hands the next tile to whichever terrain sits furthest below
+   its share — quietly compensates on later reveals. Force three
+   deserts and it will withhold desert until the ratio catches up.
+================================================================== */
+/* Strike a hex off the board. It becomes an unmapped ? like any other
+   empty slot, so it can be surveyed again, filled by hand, or left as a
+   hole in the map. Returns the terrain that was there, or null. */
+function dropCell(h){
+  if(tileCount() <= 1) return null;      // one hex is the smallest world
+  return clearCell(h);
+}
+
+function removeTile(h){
+  if(tileCount() <= 1){ sayLastTile(); return; }
+  var was = dropCell(h);
+  if(!was){ print("THERE IS NOTHING THERE TO REMOVE."); return; }
+  paint(false);
+  print("THE " + was.name + " IS STRUCK FROM THE MAP. THAT HEX IS UNMAPPED AGAIN.");
+}
+
+function placeTile(h, key, quiet){
+  var at = kOf(h.q, h.r);
+  var replacing = hasCell(h);
+  var was = replacing ? terrainAt(h) : null;
+  if(!setCell(h, key)){ sayFull(); return false; }
+  freshKeys[at] = 1;
+  paint(false);
+  if(!quiet){
+    if(replacing) print("THE LAND IS RESHAPED. " + (was?was.name:"IT") + " BECOMES " + byKey[key].name + ".");
+    else          print("YOU SET " + byKey[key].name + " INTO THE FOG BY HAND.");
+  }
+  return true;
+}
+
+/* ---------- the picker ---------- */
+var picker = document.createElement("div");
+picker.id = "picker"; picker.hidden = true;
+document.body.appendChild(picker);
+
+function closePicker(){ picker.hidden = true; }
+
+function openPicker(anchor, h, kind){
+  picker.textContent = "";
+  var head = document.createElement("div");
+  head.className = "phead";
+  head.textContent = kind === "fog" ? "SURVEY THIS HEX AS..." : "RESHAPE THIS HEX AS...";
+  picker.appendChild(head);
+
+  function entry(label, fn){
+    var b = document.createElement("div");
+    b.className = "pkey"; b.tabIndex = 0;
+    b.textContent = label;
+    b.addEventListener("click", function(){ closePicker(); fn(); refocus(); });
+    b.addEventListener("keydown", function(e){
+      if(e.key === "Enter" || e.key === " "){ e.preventDefault(); closePicker(); fn(); }
+    });
+    picker.appendChild(b);
+    return b;
+  }
+  var here = hasCell(h) ? board[kOf(h.q,h.r)] : null;
+  TERRAIN.forEach(function(t){
+    entry((t.key === here ? "[*" : "[ ") + t.name + " ]", function(){
+      if(t.key === here){ print("IT IS ALREADY " + t.name + "."); return; }
+      placeTile(h, t.key);
+    });
+  });
+  var sep = document.createElement("div"); sep.className = "psep"; picker.appendChild(sep);
+  if(kind === "fog"){
+    entry("[ RANDOM ]", function(){ reveal([h], "THE DICE DECIDE. %N TILE TAKES SHAPE:"); });
+  } else {
+    entry("[ REMOVE ]", function(){ removeTile(h); });
+  }
+  entry("[ CANCEL ]", function(){});
+
+  picker.hidden = false;
+  var r = anchor.getBoundingClientRect();
+  var pw = picker.offsetWidth, ph = picker.offsetHeight;
+  var x = Math.min(window.innerWidth - pw - 8, Math.max(8, r.left + r.width/2 - pw/2));
+  var y = r.bottom + 4;
+  if(y + ph > window.innerHeight - 8) y = Math.max(8, r.top - ph - 4);
+  picker.style.left = x + "px";
+  picker.style.top  = y + "px";
+  var first = picker.querySelector(".pkey");
+  if(first) first.focus();
+}
+
+document.addEventListener("mousedown", function(e){
+  if(!picker.hidden && !picker.contains(e.target)) closePicker();
+}, true);
+document.addEventListener("keydown", function(e){
+  if(e.key === "Escape" && !picker.hidden){ closePicker(); elCmd.focus(); }
+});
+window.addEventListener("scroll", closePicker, true);
+window.addEventListener("resize", closePicker);
+
+function adminRows(){
+  return TERRAIN.map(function(t){
+    var rec = makeRecord(t);
+    rec.origin = t.key;                // so a rename doesn't look like a deletion
+    return rec;
+  });
+}
+
+function openAdmin(){
+  fillRows(adminRows());
+  elAdmin.hidden = false;
+  msg("EDIT FREELY. NOTHING TAKES EFFECT UNTIL YOU APPLY, AND APPLYING KEEPS YOUR LAYOUT. EXPORT SAVES THIS TABLE TO A TEXT FILE; IMPORT (OR A DROPPED FILE) READS ONE BACK.");
+  print("ADMIN CONSOLE OPEN. THE CARTOGRAPHER HANDS YOU THE PEN.");
+  elAdmin.scrollIntoView({block:"nearest"});
+}
+function closeAdmin(){
+  elAdmin.hidden = true;
+  print("ADMIN CONSOLE CLOSED.");
+  elCmd.focus();
+}
+function toggleAdmin(){ if(elAdmin.hidden) openAdmin(); else closeAdmin(); }
+
+Array.prototype.forEach.call(document.querySelectorAll("[data-admin]"), function(k){
+  function act(){
+    var a = k.dataset.admin;
+    if(a === "add"){
+      elRows.appendChild(makeRow(blankRecord()));
+      refreshOdds();
+      msg("ROW ADDED. APPLY TO PUT IT ON THE MAP.");
+    }
+    else if(a === "apply")     applyConfig();
+    else if(a === "export")    exportConfig();
+    else if(a === "import")    elCfgFile.click();
+    else if(a === "defaults"){ fillRows(cloneDefaults()); msg("DEFAULTS LOADED. APPLY TO COMMIT."); }
+    else if(a === "close")     closeAdmin();
+  }
+  k.addEventListener("click", act);
+  k.addEventListener("keydown", function(e){
+    if(e.key === "Enter" || e.key === " "){ e.preventDefault(); act(); }
+  });
+});
+
+/* ==================================================================
+   COMMAND LINE
+================================================================== */
+/* ==================================================================
+   COMMANDS
+   One entry per command: how it is typed, what it does, and the line
+   HELP prints for it. The dispatcher walks this list and HELP is built
+   from it, so a command cannot exist without being documented, and the
+   documentation cannot describe a command that isn't there.
+   `hidden` keeps a command out of HELP without hiding it from the
+   parser. Order matters only where patterns overlap.
+================================================================== */
+var COMMANDS = [
+  { name:"<NUMBER>", match:/^(?:size|tiles|set|lay)?\s*(\d+)$/,
+    help:"LAY A FRESH REALM OF THAT MANY TILES (1-" + MAX_TILES + ")",
+    run:function(m){
+      var n = parseInt(m[1], 10);
+      if(n < 1){ print("A REALM OF NOTHING IS NO REALM AT ALL."); return; }
+      if(n > MAX_TILES){ sayFull(); return; }
+      lay(n);
+    }},
+
+  { name:"ROLL", match:/^(roll|r|reroll|shuffle)$/,
+    help:"SHUFFLE THE LAND AGAIN AT THE SAME SIZE",
+    run:function(){ lay(tileCount()); }},
+
+  { name:"GROW", match:/^(grow|expand|explore|ring)$/,
+    help:"SURVEY EVERY UNMAPPED SLOT AT ONCE",
+    run:growRing },
+
+  { name:"MORE", match:/^(more|\+|north|n)$/,
+    help:"PUSH THE BORDER OUT BY ONE TILE",
+    run:function(){
+      if(isFull()){ print("THE BORDERS WILL STRETCH NO FURTHER."); return; }
+      var slots = growSlots();
+      if(!slots.length){ print("THERE IS NO FOG LEFT TO PUSH."); return; }
+      reveal([slots[Math.floor(Math.random()*slots.length)]],
+             "ONE MORE STEP OUTWARD. %N TILE TAKES SHAPE:");
+    }},
+
+  { name:"LESS", match:/^(less|-|south|s)$/,
+    help:"LAY THE REALM AGAIN WITH ONE TILE FEWER",
+    run:function(){
+      if(tileCount() <= 1){ sayLastTile(); return; }
+      lay(tileCount() - 1);
+    }},
+
+  { name:"START", match:/^start(?:\s+(.+))?$/,
+    help:"BEGIN THE MAP ON A CAMP INSTEAD OF A TOWN, OR BACK AGAIN",
+    run:function(m){ switchStart(m[1]); }},
+
+  { name:"SAVE", match:/^(save|carve)$/,
+    help:"CARVE THE MAP INTO A TEXT FILE, BOARD AND ALL",
+    run:function(){ save(); }},
+
+  { name:"LOAD", match:/^(load|open|restore|continue)$/,
+    help:"OPEN A SAVED MAP AND CARRY ON FROM IT",
+    run:function(){
+      elCfgFile.click();              // no need to open the console for a map
+      print("CHOOSE A SAVED MAP TO CARRY ON FROM.");
+    }},
+
+  { name:"ADMIN", match:/^(admin|config|configure|setup)$/,
+    help:"OPEN THE TERRAIN AND SHARE CONFIGURATION",
+    run:toggleAdmin },
+
+  { name:"EXPORT", match:/^(export|export config|config save|savecfg)$/,
+    help:"WRITE THE TERRAIN TABLE TO A TEXT FILE",
+    run:function(){ exportConfig(); }},
+
+  { name:"IMPORT", match:/^(import|import config|config load|loadcfg)$/,
+    help:"READ A TABLE OR A SAVED MAP BACK IN (OR DROP ONE ON THE CONSOLE)",
+    run:function(){
+      if(elAdmin.hidden) openAdmin();
+      elCfgFile.click();
+      print("CHOOSE A FILE TO READ IN -- A SAVED MAP OR A TERRAIN CONFIG.");
+    }},
+
+  { name:"FIT", match:/^(fit|zoom|scale|full)$/,
+    help:"SWITCH BETWEEN FIT-TO-SCREEN AND FULL SIZE",
+    run:toggleFit },
+
+  { name:"SMALL", match:/^(compact|small|tiny|large|big|tiles)$/,
+    help:"SWITCH BETWEEN FULL TILES AND SHORTHAND TILES",
+    run:function(){ toggleCompact(); }},
+
+  { name:"LEGEND", match:/^(legend|look|l|inventory|i)$/,
+    help:"RECITE THE CURRENT COUNTS INTO THIS JOURNAL",
+    run:function(){
+      var c = tally();
+      TERRAIN.forEach(function(t){
+        print("  " + (t.name + "            ").slice(0,13) + c[t.key]);
+      });
+      print("  " + "TOTAL        ".slice(0,13) + tileCount());
+    }},
+
+  { name:"CLEAR", match:/^(clear|cls)$/,
+    help:"WIPE THIS JOURNAL",
+    run:function(){ elLog.textContent = ""; queue.length = 0; }},
+
+  { name:"SCREEN", match:/^(?:screen|theme)(?:\s+(light|dark|green))?$/,
+    help:"LIGHT, DARK OR GREEN: SCREEN CYCLES THEM, SCREEN GREEN PICKS ONE",
+    run:function(m){ cycleTheme(m[1] ? m[1].toUpperCase() : null); }},
+
+  { name:"HELP", match:/^(help|\?|h)$/,
+    help:"THIS LIST",
+    run:function(){ helpLines().forEach(function(l){ print(l); }); }},
+
+  { name:"SELFTEST", match:/^(selftest|test|diagnose)$/, hidden:true,
+    run:function(){ selftest(); }},
+
+  { name:"XYZZY", match:/^xyzzy$/, hidden:true,
+    run:function(){ print("A HOLLOW VOICE SAYS: NOTHING HAPPENS."); }},
+
+  { name:"QUIT", match:/^(quit|exit)$/, hidden:true,
+    run:function(){ print("THERE IS NO LEAVING THE MAP."); }}
+];
+
+var HELP_FOOTER = [
+  "CLICK THE MAP: FRONTIER TILES AND ? SLOTS ANSWER TO THE MOUSE.",
+  "RIGHT-CLICK OR CTRL-CLICK ANY HEX TO NAME ITS TERRAIN, OR TO REMOVE IT.",
+  "HAND-PLACED TILES STILL COUNT: THE DEALER EVENS THE RATIO OUT AFTERWARDS."
+];
+
+function helpLines(){
+  var out = ["COMMANDS:"];
+  COMMANDS.forEach(function(c){
+    if(c.hidden || !c.help) return;
+    out.push("  " + (c.name + "            ").slice(0,12) + c.help);
+  });
+  return out.concat(HELP_FOOTER);
+}
+
+function run(raw){
+  var line = String(raw).trim();
+  if(!line) return;
+  echo("> " + line.toUpperCase());
+  var cmd = line.toLowerCase();
+  for(var i=0;i<COMMANDS.length;i++){
+    var m = cmd.match(COMMANDS[i].match);
+    if(m){ COMMANDS[i].run(m); return; }
+  }
+  print("I DO NOT KNOW HOW TO " + cmd.toUpperCase() + ".  TRY HELP.");
+}
+
+function save(){
+  /* The on-screen banner is a box as wide as the terminal. Dropped into
+     a file it becomes the widest line, so a phone's text viewer wraps
+     it first and the ASCII stops lining up. The header here is short
+     enough that the map is always the widest thing in the file. */
+  var head = [];
+  head.push("HEXREALM v" + VERSION);
+  head.push(tileCount() + (tileCount() === 1 ? " TILE" : " TILES") +
+            "  " + new Date().toISOString().slice(0,10));
+  head.push("MONOSPACE FONT, WRAPPING OFF");
+  if(compactMode){
+    head.push("");
+    head.push("KEY");
+    TERRAIN.forEach(function(t){
+      head.push("  " + (t.tag + "       ").slice(0,7) + t.name);
+    });
+  }
+  head.push("");
+
+  var body = head.join("\n") + "\n" + plainText() + "\n" + saveBlock() + "\n";
+  var blob = new Blob([body], {type:"text/plain;charset=utf-8"});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url; a.download = "hexrealm-" + tileCount() + ".txt";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 800);
+  print("THE MAP IS CARVED INTO HEXREALM-" + tileCount() + ".TXT" +
+        (compactMode ? "  (SHORTHAND, WITH A KEY)" : "") +
+        ".  LOAD IT BACK LATER TO CARRY ON FROM THIS BOARD.");
+}
+
+/* ---------- input plumbing ---------- */
+function sizeInput(){ elCmd.style.width = Math.max(2, elCmd.value.length + 1) + "ch"; }
+elCmd.addEventListener("input", sizeInput);
+elCmd.addEventListener("keydown", function(e){
+  if(e.key === "Enter"){
+    e.preventDefault();
+    var v = elCmd.value; elCmd.value = ""; sizeInput(); run(v);
+  }
+});
+elCmd.addEventListener("focus", function(){ elCursor.classList.remove("idle"); });
+elCmd.addEventListener("blur",  function(){ elCursor.classList.add("idle"); });
+
+document.getElementById("screen").addEventListener("mousedown", function(e){
+  var t = e.target;
+  if(t.classList.contains("key") || t.classList.contains("hit") || t.classList.contains("del")) return;
+  if(t.tagName === "INPUT" && t !== elCmd) return;
+  if(elAdmin.contains(t)) return;
+  if(window.getSelection && String(window.getSelection())) return;
+  setTimeout(function(){ refocus(); }, 0);
+});
+Array.prototype.forEach.call(document.querySelectorAll(".key[data-cmd]"), function(k){
+  k.addEventListener("click", function(){ run(k.dataset.cmd); elCmd.focus(); });
+  k.addEventListener("keydown", function(e){
+    if(e.key === "Enter" || e.key === " "){ e.preventDefault(); run(k.dataset.cmd); }
+  });
+});
+
+var resizeTimer;
+function relayout(){
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(function(){
+    drawChrome();
+    refit();
+  }, 120);
+}
+window.addEventListener("resize", relayout);
+window.addEventListener("orientationchange", function(){
+  // iOS reports the old size on the event itself, so wait for it to settle
+  setTimeout(relayout, 250);
+});
+if(window.visualViewport) window.visualViewport.addEventListener("resize", relayout);
+if(document.fonts && document.fonts.ready){
+  document.fonts.ready.then(function(){ drawChrome(); refit(); });
+}
+window.addEventListener("pageshow", relayout);
+
+/* ---------- boot ---------- */
+// full tiles everywhere to begin with; SMALL is there when it's wanted
+setTileSize(false);
+refreshModeKeys();
+drawChrome();
+lay(START_TILES, true);
+print("HEXREALM v" + VERSION + "  --  " + TERRAIN.length + " TERRAIN UNITS LOADED, RATIO " +
+      TERRAIN.map(function(t){ return shareOf(t); }).join(":") + ".");
+(function(){
+  var afar = TERRAIN.filter(function(t){ return farOf(t); });
+  if(!afar.length) return;
+  var only = afar.filter(function(t){ return t.w <= 0; });
+  var both = afar.filter(function(t){ return t.w > 0; });
+  /* Named last, so the sentence never has to guess whether a terrain
+     called MOUNTAINS takes "is" or "are". */
+  if(only.length){
+    print("SEEN ONLY AT A DISTANCE, ACROSS GROUND YOU HAVE NOT MAPPED:  " +
+          only.map(function(t){ return t.name; }).join(", ") + ".");
+  }
+  if(both.length){
+    print("ALSO FOUND BEYOND THE FRONTIER:  " +
+          both.map(function(t){ return t.name; }).join(", ") + ".");
+  }
+})();
+print("CLICK YOUR TILE TO MAP ALL SIX SIDES, OR A SINGLE ? TO EDGE OUTWARD.");
+print("RIGHT-CLICK OR CTRL-CLICK A ? TO CHOOSE ITS TERRAIN YOURSELF.");
+print("TYPE A NUMBER FOR A LARGER REALM.  ADMIN CONFIGURES TERRAIN.  HELP FOR MORE.");
+print(flavor(START_TILES));
+sizeInput();
+// focusing here would throw up the keyboard and shrink the viewport on a
+// phone before the map has even been read
+refocus();
+
+// one late re-measure catches any layout that settled after first paint
+setTimeout(function(){ drawChrome(); refit(); }, 350);
+
+})();
+</script>
+</body>
+</html>

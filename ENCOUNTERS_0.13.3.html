@@ -1,0 +1,3038 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ENCOUNTERS :: A HEXREALM TOOL</title>
+<style>
+:root{
+  /* THE SCREEN: dark is the house look; light and green are the others.
+     Every color on the page comes from these, so a theme is one block. */
+  --fg:#e6e6e6;
+  --dim:#8a8a8a;
+  --dimmer:#4f4f4f;
+  --inv:#000;          /* text on a lit key */
+  --bg:#000;           /* the screen */
+  --page:#040404;      /* round the monitor */
+  --glow:#0d0d0d;      /* the middle of the monitor */
+  --frame:#0a0a0a;     /* the bezel */
+  --edge:#2a2a2a;      /* borders */
+  --line:#333;         /* input rules, scrollbar */
+  --faint:#262626;     /* dotted row rules */
+  --tint:255,255,255;  /* scanlines, glow, hovers and flicker, as r,g,b */
+  --scan:.045;         /* scanline strength */
+  --pop:0 0 22px rgba(0,0,0,.9);  /* the shadow under a popup */
+  --mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace;
+}
+:root[data-theme="light"]{
+  --fg:#000; --dim:#666; --dimmer:#aaa; --inv:#fff;
+  --bg:#fff; --page:#fff; --glow:#fff; --frame:#fff;
+  --edge:#000; --line:#999; --faint:#ddd; --tint:0,0,0; --scan:0;
+  --pop:0 0 0 1px var(--fg);
+}
+/* light is plain black on white: no scanlines, no flicker, no glow */
+:root[data-theme="light"] .screen{box-shadow:none}
+:root[data-theme="light"] .screen::before,:root[data-theme="light"] .screen::after{display:none}
+:root[data-theme="green"]{
+  --fg:#5cff8a; --dim:#2fa85a; --dimmer:#1c5e33; --inv:#001a08;
+  --bg:#000a03; --page:#010401; --glow:#03160a; --frame:#020a04;
+  --edge:#0f3a1c; --line:#145226; --faint:#0c2e16; --tint:92,255,138; --scan:.05;
+}
+:root[data-theme="green"] body{text-shadow:0 0 4px rgba(92,255,138,.35)}
+.key.theme{color:var(--dim)}
+.key.theme:hover,.key.theme:focus-visible{color:var(--inv)}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{
+  margin:0;background:var(--page);color:var(--fg);
+  font-family:var(--mono);font-size:14px;line-height:1.3;
+  -webkit-font-smoothing:antialiased;
+}
+.monitor{min-height:100vh;padding:22px;background:radial-gradient(ellipse at 50% 45%, var(--glow) 0%, var(--page) 70%)}
+.screen{
+  position:relative;max-width:88ch;margin:0 auto;padding:20px 22px 16px;
+  background:var(--bg);border:1px solid var(--edge);
+  box-shadow:inset 0 0 90px rgba(var(--tint),.045), 0 0 0 6px var(--frame), 0 0 40px rgba(var(--tint),.05);
+  cursor:text;
+}
+.screen::before{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:6;
+  background:repeating-linear-gradient(to bottom,
+    rgba(var(--tint),var(--scan)) 0px, rgba(var(--tint),var(--scan)) 1px,
+    transparent 1px, transparent 3px);
+}
+.screen::after{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:5;
+  background:rgba(var(--tint),.02);animation:flicker 4.5s steps(30) infinite;
+}
+@keyframes flicker{0%,92%,100%{opacity:.25}93%{opacity:.6}94%{opacity:.15}95%{opacity:.5}96%{opacity:.2}}
+
+pre{margin:0;font:inherit;white-space:pre}
+.dim{color:var(--dim)}
+.rule{color:var(--dimmer)}
+section{margin:14px 0}
+
+/* ---------- the card ---------- */
+#card{min-height:9.5em;overflow-x:auto}
+#card .ln{display:block}
+#card .ln.anim{animation:scanin .28s steps(5) both}
+@keyframes scanin{from{opacity:0}to{opacity:1}}
+#card .quiet{color:var(--dim)}
+
+/* ---------- keys ---------- */
+.keys{margin-top:12px;color:var(--dim)}
+.keys .lbl{display:block;font-size:.85em;letter-spacing:.2em;margin-bottom:6px}
+.key{
+  display:inline-block;color:var(--fg);cursor:pointer;padding:1px 3px;
+  margin:0 8px 6px 0;user-select:none;border:1px solid transparent;
+  -webkit-tap-highlight-color:transparent;touch-action:manipulation;
+}
+.key:hover,.key:focus-visible{background:var(--fg);color:var(--inv);outline:none}
+.key.tool{color:var(--dim)}
+.key.tool:hover,.key.tool:focus-visible{color:var(--inv)}
+
+/* ---------- log ---------- */
+#log{min-height:4em;max-height:13em;overflow-y:auto;margin-top:4px}
+#log div{white-space:pre-wrap}
+#log .echo{color:var(--dim)}
+#log::-webkit-scrollbar{width:8px}
+#log::-webkit-scrollbar-thumb{background:var(--line)}
+
+/* ---------- prompt ---------- */
+.prompt{display:flex;align-items:center;margin-top:10px}
+#cmd{background:transparent;border:none;outline:none;color:var(--fg);
+  font:inherit;padding:0;width:2ch;min-width:2ch;caret-color:transparent;text-transform:uppercase}
+.cursor{display:inline-block;width:1ch;background:var(--fg);color:var(--fg);
+  animation:blink 1.05s steps(1) infinite}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+.cursor.idle{animation:none;opacity:.35}
+
+/* ---------- admin ---------- */
+#admin[hidden]{display:none}
+#admin{border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);padding:10px 0 12px;margin-top:16px}
+#admin.dropping{background:rgba(var(--tint),.07);outline:1px dashed var(--dim);outline-offset:4px}
+.adminbar{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.krow{border:1px solid var(--edge);padding:8px 10px;margin-bottom:10px}
+.krow .line{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;margin-bottom:6px}
+.krow label{display:block;font-size:.8em;letter-spacing:.14em;color:var(--dim);margin-bottom:2px}
+.krow input,.krow textarea{
+  background:transparent;border:none;border-bottom:1px solid var(--line);
+  color:var(--fg);font:inherit;outline:none;padding:0 2px;
+}
+.krow textarea{border:1px solid var(--line);width:100%;min-height:6.5em;resize:vertical;line-height:1.35}
+.krow input:focus,.krow textarea:focus{border-color:var(--fg);background:rgba(var(--tint),.07)}
+.krow input.name{width:22ch;text-transform:uppercase}
+.krow input.roll{width:26ch;text-transform:uppercase}
+.krow input.num{width:5ch;text-align:right;-moz-appearance:textfield}
+.krow input.num::-webkit-outer-spin-button,
+.krow input.num::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.krow .dice{display:flex;gap:6px}
+.krow .lists{display:flex;gap:14px;flex-wrap:wrap}
+.krow .lists > div{flex:1 1 22ch;min-width:20ch}
+.krow .odds{color:var(--dim);font-size:.85em;margin-top:4px}
+.krow .del{cursor:pointer;color:var(--dim);user-select:none;padding:0 3px}
+.krow .del:hover{background:var(--fg);color:var(--inv)}
+.krow .fixed{display:flex;align-items:center;gap:6px;color:var(--fg);cursor:pointer;user-select:none}
+#adminMsg{margin-top:8px;min-height:1.3em}
+#adminNote{margin-top:8px;white-space:pre-wrap;border-left:2px solid var(--edge);padding-left:8px;line-height:1.45}
+
+@media (prefers-reduced-motion:reduce){.screen::after,#card .ln.anim,.cursor{animation:none}}
+@media (max-width:640px){
+  body{font-size:12px}
+  .monitor{padding:8px}
+  .screen{padding:14px 12px}
+  .prompt{font-size:16px}
+}
+</style>
+</head>
+<body>
+<div class="monitor">
+<div class="screen" id="screen">
+
+<pre class="banner" id="banner"></pre>
+
+<section><pre id="card"></pre></section>
+
+<pre class="rule" id="rule2"></pre>
+
+<div class="keys">
+  <span class="lbl">WHERE ARE THEY?</span>
+  <span id="terrainKeys"></span>
+</div>
+
+<div class="keys">
+  <span id="toolKeys">
+    <span class="key tool" tabindex="0" data-cmd="again">[ AGAIN ]</span>
+    <span class="key tool" tabindex="0" data-cmd="table">[ TABLE ]</span>
+    <span class="key tool" tabindex="0" data-cmd="terrain">[ TERRAIN ]</span>
+    <span class="key tool" tabindex="0" data-cmd="admin">[ ADMIN ]</span>
+    <span class="key tool" tabindex="0" data-cmd="save">[ SAVE ]</span>
+    <span class="key tool" tabindex="0" data-cmd="clear">[ CLEAR ]</span>
+    <span class="key tool" tabindex="0" data-cmd="help">[ HELP ]</span>
+    <span class="key theme" tabindex="0" data-cmd="screen" id="themeKey" title="light, dark or green">[ SCREEN: DARK ]</span>
+  </span>
+</div>
+
+<section><div id="log"></div></section>
+
+<section id="admin" hidden>
+  <div class="adminbar">
+    <b style="font-weight:normal;letter-spacing:.18em">-- ENCOUNTER TABLE --</b>
+    <span class="dim" id="adminRatio"></span>
+  </div>
+  <div id="krows"></div>
+  <div class="keys">
+    <span class="key tool" tabindex="0" data-admin="add">[ + KIND ]</span>
+    <span class="key tool" tabindex="0" data-admin="apply">[ APPLY ]</span>
+    <span class="key tool" tabindex="0" data-admin="export">[ EXPORT ]</span>
+    <span class="key tool" tabindex="0" data-admin="import">[ IMPORT ]</span>
+    <span class="key tool" tabindex="0" data-admin="defaults">[ DEFAULTS ]</span>
+    <span class="key tool" tabindex="0" data-admin="close">[ CLOSE ]</span>
+  </div>
+  <div class="dim" id="adminMsg"></div>
+  <div class="dim" id="adminNote">NOTE: NOTHING YOU TYPE HERE TAKES EFFECT UNTIL YOU APPLY. IMPORT IS THE
+EXCEPTION -- CHOOSING A FILE IS DECISION ENOUGH, SO A TABLE READ FROM ONE
+GOES STRAIGHT INTO PLAY AND REPLACES WHAT IS IN THESE ROWS.
+
+WEIGHTS ARE A RATIO AGAINST EACH OTHER, NOT PERCENTAGES. THE SCALE NUMBERS
+ARE THE ODDS OF <span id="noteDice">EACH DIE</span> FOR THAT KIND, BEFORE THE TERRAIN LEANS THEM.
+
+TERRAIN LEAN IS ONE LINE PER PLACE -- "FOREST 1.5" MEANS HALF AGAIN AS
+LIKELY AMONG TREES, "TOWN 0.5" MEANS HALF AS LIKELY. ANY PLACE YOU DO NOT
+LIST ROLLS EVEN, AND 0 MEANS NOT THERE AT ALL. THE PLACES ARE FAMILIES,
+NOT MAP NAMES, SO A LEAN WRITTEN FOR FOREST APPLIES TO ANY WOODLAND THE
+MAP HAPPENS TO NAME. THE LEAN TRAVELS WITH THE KIND, SO IT SURVIVES A
+RENAME, AN EXPORT AND AN IMPORT.</div>
+</section>
+
+<input type="file" id="terrainfile" accept=".txt,.cfg,.hexrealm,text/plain" hidden>
+
+<div class="prompt">
+  <span>&gt;&nbsp;</span><input id="cmd" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="command input"><span class="cursor" id="cursor">&nbsp;</span>
+</div>
+
+</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+var VERSION = "0.13.3";
+
+/* THE SCREEN. The one thing the Beat3 tools remember between visits, and
+   only in this browser: which way you like it lit. One setting for the
+   whole folder, so choosing green here makes the others green too. A
+   browser that will not keep it (a private window, a locked-down
+   file://) just starts dark. */
+var THEMES = ["DARK","LIGHT","GREEN"], THEME_KEY = "beat3.screen";
+var theme = "DARK";
+function setTheme(t, keep){
+  theme = THEMES.indexOf(t) !== -1 ? t : "DARK";
+  if(theme === "DARK") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", theme.toLowerCase());
+  var k = document.getElementById("themeKey");
+  if(k) k.textContent = "[ SCREEN: " + theme + " ]";
+  if(keep){ try { localStorage.setItem(THEME_KEY, theme); } catch(e){} }
+}
+try { setTheme(localStorage.getItem(THEME_KEY) || localStorage.getItem("beat3.adventure.screen") || "DARK", false); }
+catch(e){ setTheme("DARK", false); }
+function cycleTheme(t){
+  setTheme(t || THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length], true);
+  print("SCREEN: " + theme + ".");
+}
+
+/* ==================================================================
+   THE ENCOUNTER TABLE
+   Weights are a ratio, like HEXREALM's terrain shares — but drawn
+   independently every time rather than allocated across a set. An
+   encounter table should have no memory: "we are due a creature" is
+   exactly the kind of predictability a random event is there to avoid.
+
+   Each kind carries its own subjects and states, because "FEEDING"
+   suits a beast and "ABANDONED" suits a ruin. `fixed` marks the kinds
+   that don't approach you — a plant is somewhere, not at some distance.
+
+   `leans` is how much likelier this kind is in each family of places.
+   It sits here rather than on the terrain because the terrain list is
+   borrowed from whatever map is loaded, while the table belongs to the
+   GM: a kind must be able to carry its leans into a file and out again.
+================================================================== */
+/* ------------------------------------------------------------------
+   SCALE
+   Every encounter carries a die. It tells the GM what to reach for and
+   what to roll it for: d4 when there is less of it than usual, d6 for
+   the ordinary case, d8 when it is more than you bargained for.
+
+   The table stops at d8, and sits on d6. What comes up on a random
+   roll is filler — the country going about its business between the
+   things that matter. A horde, or something with no business being
+   here, is a thing the story decides to put in front of the party, not
+   a thing the dice hand out on the road.
+
+   0.8.0 read that as "lean hard on d4" and put three in five rolls on
+   the smallest die. That made filler out of the wrong thing: the GM was
+   handed a table whose usual answer was *less* than usual, which is a
+   shrug rather than an encounter. The ordinary case should be the
+   ordinary die. So the shape of the roll is now about four in ten d4,
+   just under a half d6, and one in ten d8 — d6 the common case, d4 a
+   close second, d8 a genuine surprise. The d10 tier stays gone.
+
+   The tier is rolled, not fixed, so the die still means something — a
+   pack of eight in the wilds and a lone stray on a farm are the same
+   kind of encounter at different scales. Each kind leans its own way,
+   and the terrain leans it further: dangerous ground still reaches for
+   the bigger die, it just has a lower ceiling to reach for.
+
+   A tier says everything about itself here, and nothing about it is
+   written down anywhere else:
+
+     die       what the GM reaches for, and the name of the column in a
+               file: d6 is written D6
+     ordinary  the one tier a terrain of ordinary danger does not move.
+               Exactly one tier has it. Danger shifts the distribution
+               by whole steps away from this one, in both directions
+     pool      which list a subject is drawn from at this scale, since
+               "A LONE BEAST" under "ROLL d8 FOR HOW MANY" is a
+               contradiction the GM would have to sort out at the table
+     fresh     the weight a newly added kind starts with at this tier
+
+   Adding a d12 back, or any other die, is a matter of adding a line
+   below. The console column, the file column, the record field, the
+   fallback when a kind has no spread, the captions on the subject
+   lists, and the odds of a solitary subject all come from this list.
+
+   Under the Beat3 rules the die is the encounter's starting Danger Die.
+   The GM rolls it against the party each time someone fails, and it
+   climbs a size (d4 > d6 > d8 > d10 > d12) with every failure. That is
+   why the table stops at d8: a random encounter starts small and the
+   fight grows it. A d10 or d12 start is for threats the story places.
+   It is also why a lone subject is asked nothing: the Danger Die already
+   says how dangerous it is, and rolling it again to ask the same thing
+   would give one die two meanings.
+------------------------------------------------------------------ */
+var TIERS = [
+  { name:"LESSER",   die:4,  ordinary:false, fresh:7,
+    pool:{ solo:65, few:30, many:5  } },
+  { name:"STANDARD", die:6,  ordinary:true,  fresh:7,
+    pool:{ solo:30, few:50, many:20 } },
+  { name:"ELITE",    die:8,  ordinary:false, fresh:1,
+    pool:{ solo:10, few:55, many:35 } }
+];
+
+/* The tier the terrain leaves alone. Everything else is a number of steps
+   away from it, so this is what used to be the 1 in Math.pow(d, i - 1). */
+var ORDINARY = 0;
+for(var ti=0; ti<TIERS.length; ti++) if(TIERS[ti].ordinary) ORDINARY = ti;
+var ORDINARY_TIER = TIERS[ORDINARY];
+
+/* A tier's name in a record, and in a file. Both are the die, so a tier
+   added below needs no column invented for it. */
+function tierId(t){   return "d" + t.die; }
+
+/* Successes the party needs to see any encounter through. Fixed by the
+   rules, not by the table, so it is not a field in the console. */
+var SUCCESSES = 3;
+
+/* The die a group is sized with. Always a d6, whatever the Danger Die:
+   a d4 would let "A LARGE PACK" come out as one animal. */
+var SIZE_DIE = 6;
+/* A crowd from the MANY list doubles it, so a large pack is 2 to 12 and
+   never a single animal. Only for kinds that come in numbers: "how much
+   ground it covers" has nothing to double. */
+var MANY_TIMES = 2;
+function sizeRoll(e){
+  return "d" + SIZE_DIE + (e.crowd ? " \u00d7 " + MANY_TIMES : "");
+}
+function tierFile(t){ return "D" + t.die; }
+function tierSpread(rec){ return TIERS.map(function(t){ return rec[tierId(t)]; }); }
+
+var KINDS = [
+  { id:"creature", name:"A CREATURE", w:5, fixed:false, counts:true, threat:true,
+    tiers:[7,7,1], rollFor:"HOW MANY",
+    leans:{ FOREST:1.5, GRASS:1.25, FARM:0.75, SCRUB:1.75, TOWN:0.5,
+            WATER:1.25, DESERT:0.75, UNDERGROUND:1.5, CAMP:0.75 },
+    solo:["A LONE BEAST","SOMETHING LARGE","SOMETHING RARELY SEEN",
+          "SOMETHING THAT SHOULD NOT BE THIS FAR FROM HOME",
+          "SOMETHING BLIND AND PALE {UNDERGROUND}",
+          "A BEAST DRAWN BY THE SMELL OF COOKING {CAMP}",
+          "SOMETHING THAT HAS FOLLOWED THE SMOKE {CAMP}",
+          "A STRAY ANIMAL, TAME ONCE {CAMP}"],
+    few: ["A HANDFUL OF THEM","A MOTHER AND HER YOUNG","A SMALL PACK {NOT TOWN CAMP}",
+          "SCAVENGERS AT THE MIDDEN {CAMP}","A HANDFUL OF CUBS, FAR FROM THEIR DEN {CAMP}"],
+    many:["A LARGE PACK {NOT TOWN CAMP}","A SWARM","A HERD {NOT UNDERGROUND TOWN RUIN CAMP}",
+          "A COLONY ROOSTING OVERHEAD {UNDERGROUND RUIN}",
+          "A PACK CIRCLING JUST BEYOND THE FIRELIGHT {CAMP}",
+          "A SWARM OF BITING INSECTS, DRAWN BY THE FIRE {CAMP}"],
+    states:["FEEDING","INTENT ON SOMETHING ELSE","RESTING","ON THE MOVE","ON EDGE",
+            "UNAWARE OF YOU","ALREADY WATCHING YOU","FLEEING SOMETHING",
+            "GUARDING SOMETHING","HUNGRY AND SHORT-TEMPERED"] },
+
+  { id:"traveler", name:"A TRAVELER", w:4, fixed:false, counts:true, threat:true,
+    tiers:[8,7,1], rollFor:"HOW MANY IN THE PARTY",
+    leans:{ FOREST:0.75, GRASS:1.25, FARM:1.75, MOUNTAIN:0.5, SCRUB:0.5,
+            TOWN:3, DESERT:0.5, RUIN:0.5, UNDERGROUND:0.25, CAMP:2 },
+    solo:["A LONE WALKER","A MESSENGER WITH A SEALED PACKET {NOT UNDERGROUND}",
+          "A PILGRIM ON A LONG ROAD {NOT UNDERGROUND}",
+          "A PROSPECTOR WITH A LAMP {UNDERGROUND MOUNTAIN HILL}",
+          "A STRANGER WALKING IN OUT OF THE DARK {CAMP}",
+          "A LATE ARRIVAL ASKING FOR A PLACE AT THE FIRE {CAMP}",
+          "A HUNTER CARRYING MEAT TO TRADE {CAMP}"],
+    few: ["A MERCHANT AND TIRED GUARDS {NOT UNDERGROUND}",
+          "A FAMILY WITH A HANDCART {NOT UNDERGROUND MOUNTAIN}",
+          "A SMALL BAND ON FOOT, POORLY EQUIPPED",
+          "A DIGGING CREW {UNDERGROUND MOUNTAIN}",
+          "A FAMILY SEEKING SHELTER FOR THE NIGHT {CAMP}",
+          "TWO SCOUTS FROM ANOTHER BAND {CAMP}",
+          "A PEDDLER AND A LOADED MULE {CAMP}"],
+    many:["A HUNTING PARTY {NOT TOWN UNDERGROUND}","A PATROL, OUT OF ITS AREA",
+          "A CARAVAN {NOT UNDERGROUND}",
+          "A CARAVAN PITCHING FOR THE NIGHT JUST DOWN THE TRACK {CAMP}",
+          "A PILGRIM BAND ON THE SAME ROUTE {CAMP}",
+          "A HUNTING PARTY LOOKING FOR A FIRE {CAMP}"],
+    states:["FRIENDLY, AND GLAD OF COMPANY","SUSPICIOUS OF YOU","IN NEED OF HELP",
+            "HIDING FROM SOMETHING","LOOKING FOR SOMEONE","AFTER SOMETHING YOU HAVE",
+            "CARRYING MORE THAN THEY ADMIT","ARMED AND SAYING LITTLE"] },
+
+  { id:"discovery", name:"A DISCOVERY", w:3, fixed:true, counts:false, threat:false,
+    tiers:[7,7,1], rollFor:"HOW MUCH IS LEFT",
+    leans:{ GRASS:0.75, HILL:1.25, FARM:0.75, MOUNTAIN:1.25, DESERT:1.25, RUIN:2,
+            UNDERGROUND:1.5, CAMP:0.75 },
+    solo:["A RUIN, HALF SWALLOWED",
+          "A BOUNDARY STONE WITH THE WRONG NAME ON IT {NOT UNDERGROUND WATER}",
+          "AN OLD CAMP","A GRAVE, WELL DUG {NOT WATER}",
+          "A CACHE UNDER STONES","A SMALL SHRINE",
+          "A SEALED DOOR {UNDERGROUND RUIN}",
+          "A RING OF FIRE-BLACKENED STONES {CAMP}",
+          "A MARK CUT INTO A TENT-POLE {CAMP}",
+          "A BUNDLE HIDDEN UNDER A PACK {CAMP}",
+          "A SECOND SET OF TRACKS ROUND THE CAMP {CAMP}"],
+    few: ["TWO MARKERS, AND A THIRD FURTHER OFF","A PAIR OF GRAVES {NOT WATER}",
+          "OLD WORKINGS, SHORED WITH TIMBER {UNDERGROUND MOUNTAIN HILL}",
+          "A PAIR OF OLD TENT-RINGS, OVERGROWN {CAMP}"],
+    many:["A SETTLEMENT OF A DOZEN ROOFS {NOT UNDERGROUND CAMP}",
+          "MARKER AFTER MARKER, ALL THE WAY OUT",
+          "A WHOLE CAMP'S WORTH OF LEAVINGS: MIDDENS, BONES, BROKEN POTS {CAMP}"],
+    states:["UNTOUCHED FOR YEARS","USED WITHIN THE WEEK","CLAIMED BY SOMETHING",
+            "RECENTLY DISTURBED","PICKED OVER ALREADY","BETTER KEPT THAN IT SHOULD BE"] },
+
+  { id:"plant", name:"A PLANT", w:3, fixed:true, counts:false, threat:false,
+    tiers:[7,7,1], rollFor:"HOW FAR IT HAS SPREAD",
+    leans:{ FOREST:1.5, GRASS:0.75, HILL:0.75, FARM:1.25, MOUNTAIN:0.5,
+            SCRUB:1.5, TOWN:0.5, WATER:1.25, DESERT:0.5, RUIN:0.5, UNDERGROUND:0.5,
+            CAMP:0.75 },
+    solo:["AN OLD TREE, TANGLED WITH GROWTH {NOT UNDERGROUND DESERT}",
+          "A VINE ACROSS THE WAY {NOT UNDERGROUND}","A RING OF FUNGI",
+          "A MAT OF PALE ROOTS {UNDERGROUND}",
+          "A HERB PATCH AT THE CAMP'S EDGE {CAMP}",
+          "A TREE LEANED ON BY EVERY PASSING BAND {CAMP}",
+          "A BERRY THICKET BESIDE THE FIRE-RING {CAMP}"],
+    few: ["A THICKET NOBODY PLANTED {NOT UNDERGROUND}",
+          "A STAND OF TREES THAT MAKES A WINDBREAK {CAMP}",
+          "A CLUSTER OF NETTLES WHERE NO ONE WALKS {CAMP}",
+          "A STAND OF PALE TRUNKS {NOT UNDERGROUND}",
+          "A HANDFUL OF LOW BUSHES {NOT UNDERGROUND}",
+          "A CLUSTER OF BLIND FUNGI {UNDERGROUND}"],
+    many:["A FIELD OF IT, AS FAR AS YOU CAN SEE {NOT UNDERGROUND}","A CREEPING GROWTH",
+          "MOSS ON EVERY WALL, FAINTLY GLOWING {UNDERGROUND RUIN}",
+          "A FIELD OF WILD ONIONS, SPILLING PAST THE CAMP {CAMP}"],
+    states:["IN FRUIT","IN FLOWER, AND THE SMELL CARRIES","WITHERED IN A CIRCLE",
+            "SPREADING WHERE IT SHOULD NOT","CUT BACK BY SOMEONE",
+            "HUMMING WITH INSECTS","BLACKENED AS IF BURNT"] },
+
+  { id:"uncanny", name:"SOMETHING UNCANNY", w:2, fixed:false, counts:false, threat:true,
+    tiers:[4,7,2], rollFor:"HOW WIDELY IT REACHES",
+    leans:{ GRASS:0.75, FARM:0.5, MOUNTAIN:1.25, SCRUB:1.25, TOWN:0.75,
+            WATER:1.25, DESERT:1.5, RUIN:2, UNDERGROUND:2, CAMP:1.25 },
+    solo:["A LIGHT WITH NO LANTERN","A SOUND WITH NO SOURCE",
+          "A COLD PATCH IN STILL AIR","A DOOR-SHAPED ABSENCE","A FIGURE THAT IS NOT THERE TWICE",
+          "SOMETHING WRITTEN IN A HAND YOU ALMOST KNOW",
+          "A SECOND FIRE, ON THE FAR RIDGE, WHERE NO ONE IS {CAMP}",
+          "A VOICE JOINING THE SONG {CAMP}",
+          "SMOKE THAT LEANS AGAINST THE WIND {CAMP}",
+          "A SHADOW BY THE FIRE WITH NO ONE TO CAST IT {CAMP}"],
+    few: ["TWO FIGURES, TOO FAR APART TO SPEAK","TWO LIGHTS, ONE ABOVE THE OTHER",
+          "TWO EMPTY SEATS AT THE FIRE, AND A THIRD FILLED {CAMP}"],
+    many:["WIND FROM EVERY SIDE AT ONCE","LIGHTS ALL ACROSS THE GROUND",
+          "EYES IN THE DARK, RING UPON RING {CAMP}"],
+    states:["FADING AS YOU APPROACH","GROWING STRONGER","REPEATING, OVER AND OVER",
+            "ANSWERING WHEN SPOKEN TO","INDIFFERENT TO YOU","WAITING, EVIDENTLY"] },
+
+  { id:"hazard", name:"A HAZARD", w:1, fixed:true, counts:false, threat:true,
+    tiers:[4,7,2], rollFor:"HOW MUCH GROUND IT COVERS",
+    leans:{ GRASS:0.5, HILL:1.25, FARM:0.5, MOUNTAIN:2, SCRUB:1.25,
+            TOWN:0.5, WATER:1.25, DESERT:2, RUIN:1.25, UNDERGROUND:2, CAMP:1 },
+    solo:["GROUND THAT WILL NOT HOLD",
+          "A ROCKFALL WAITING TO HAPPEN {NOT GRASS FARM TOWN WATER CAMP}",
+          "WEATHER COMING IN FAST {NOT UNDERGROUND}",
+          "A FLOOD CHANNEL, DRY FOR NOW","A SICKNESS IN THE WATER",
+          "BAD AIR IN THE LOW PLACES {UNDERGROUND RUIN WATER}",
+          "A FIRE THAT HAS CAUGHT THE DRY GRASS {CAMP}",
+          "SPOILED STORES {CAMP}",
+          "SMOKE THAT WILL NOT CLEAR {CAMP}"],
+    few: ["OLD SNARES, STILL SET","TWO WAYS THROUGH, BOTH BAD",
+          "TWO SIDES OF THE CAMP LEFT WITHOUT A WATCH {CAMP}"],
+    many:["SINKHOLES, ONE AFTER ANOTHER","BAD GROUND THE WHOLE WAY ACROSS",
+          "DRY BRUSH ALL ROUND THE CAMP, AND THE WIND RISING {CAMP}"],
+    states:["OBVIOUS IF YOU LOOK","EASY TO MISS","ALREADY CAUGHT SOMETHING",
+            "WORSE THAN IT LOOKS","PASSABLE, SLOWLY"] }
+];
+
+/* ------------------------------------------------------------------
+   Scale picks the subject, not just the die. "A LONE BEAST" alongside
+   "ROLL d8 FOR HOW MANY" is a contradiction the GM has to resolve at
+   the table, so the tier chooses which pool the subject comes from:
+   a d4 draws from the solitary list, a d8 from the many. When what
+   turns up is solitary, the count is settled — it is one — and the die
+   is put to the kind's other question instead. Each tier's odds are on
+   the tier, in `pool`.
+
+   Weighted rather than ranked, so a d6 is usually a few but sometimes a
+   lone one, and the tiers don't collapse into each other. Empty pools
+   drop out and the rest share their odds, so a kind with only solitary
+   subjects still works.
+------------------------------------------------------------------ */
+/* ------------------------------------------------------------------
+   PLACE TAGS
+   A subject may end with the places it belongs to, in braces:
+
+     A HERD {NOT UNDERGROUND TOWN}      anywhere but these
+     A COLONY ROOSTING OVERHEAD {UNDERGROUND RUIN}   only these
+
+   The names are the place families (FOREST, GRASS ... CAMP), not
+   map names, the same as a terrain lean. An untagged subject goes
+   anywhere. The tag is part of the line as typed, so it travels through
+   the console and a file untouched, and it is cut off before the card
+   reads the subject out. A terrain matching no place takes only the
+   subjects that do not insist on somewhere.
+------------------------------------------------------------------ */
+var TAG_RE = /\s*\{([^{}]*)\}\s*$/;
+function subjectText(entry){ return String(entry).replace(TAG_RE, ""); }
+function subjectTag(entry){
+  var m = String(entry).match(TAG_RE);
+  if(!m) return null;
+  var words = m[1].toUpperCase().split(/[\s,]+/).filter(Boolean);
+  var not = words[0] === "NOT";
+  if(not) words.shift();
+  return { not:not, places:words };
+}
+function subjectFits(entry, place){
+  var tag = subjectTag(entry);
+  if(!tag || !tag.places.length) return true;
+  var named = !!place && tag.places.indexOf(place) !== -1;
+  return tag.not ? !named : named;
+}
+
+function subjectFor(kind, tierIndex, rng, terrain){
+  var odds = (TIERS[tierIndex] || ORDINARY_TIER).pool;
+  var place = terrain ? (terrain.profile || null) : undefined;
+  function listed(p){
+    var all = kind[p] || [];
+    if(place === undefined) return all;
+    return all.filter(function(x){ return subjectFits(x, place); });
+  }
+  var lists = { solo:listed("solo"), few:listed("few"), many:listed("many") };
+  var live = ["solo","few","many"].filter(function(p){ return lists[p].length; });
+  // nothing belongs here: better an out-of-place subject than none at all
+  if(!live.length){
+    lists = { solo:kind.solo || [], few:kind.few || [], many:kind.many || [] };
+    live = ["solo","few","many"].filter(function(p){ return lists[p].length; });
+  }
+  if(!live.length) return { text:"SOMETHING", raw:"SOMETHING", pool:"solo" };
+
+  var chosen = weightedPick(live, function(p){ return odds[p]; }, rng);
+  var raw = pick(lists[chosen], rng);
+  return { text: subjectText(raw), raw: raw, pool: chosen };
+}
+
+/* how near, for things that move; where, for things that don't */
+/* Placement says where, never what it knows: awareness is the state's
+   business, and saying it twice is how "UPWIND, AND UNAWARE" ended up
+   alongside "ALREADY WATCHING YOU". */
+var NEARNESS = [
+  "FAR OFF, BARELY MADE OUT","AT MIDDLE DISTANCE","CLOSE","TOO CLOSE ALREADY",
+  "UPWIND OF YOU","DIRECTLY IN YOUR PATH","BEHIND YOU, KEEPING PACE",
+  "CROSSING YOUR LINE OF TRAVEL","COMING THE OTHER WAY"
+];
+var WHEREABOUTS = [
+  "AT THE EDGE OF THE TILE","SQUARELY ACROSS YOUR WAY","OFF THE ROUTE, EASILY MISSED",
+  "WHERE YOU MEANT TO CAMP","BETWEEN YOU AND THE NEXT TILE","A HALF HOUR'S DETOUR AWAY"
+];
+
+/* ==================================================================
+   TERRAIN
+   Names come from HEXREALM's default table, with UNDERGROUND added, and can
+   be replaced by loading a HEXREALM config or a saved map — both carry
+   TERRAIN blocks with a NAME line, so one reader handles either.
+
+   A terrain does two things to a roll: it lends the sentence a phrase,
+   and it bends the odds. The bend is a multiplier on each kind's weight,
+   so the table's shape still shows through — a town is a place where you
+   meet people, not a place where creatures are impossible.
+
+   Profiles are matched by keyword, so a config naming its woodland
+   OLDWOOD or its marsh SWAMPLAND still lands somewhere sensible.
+   Anything unrecognized gets even odds and a plain phrase.
+
+   The multipliers themselves are not here. They belong to the kinds —
+   see LEAN below — because the terrain list is whatever a HEXREALM file
+   happens to name, while the encounter table is the thing the GM owns.
+================================================================== */
+/* A profile is a family of places, not one name. Its KEY is what a kind's
+   LEAN refers to, so a lean is written against "a forest" rather than
+   against whatever this particular map calls its trees. */
+var PROFILES = [
+  { key:"FOREST",   danger:1,   place:"AMONG THE TREES",
+    match:/FOREST|WOOD|JUNGLE|TAIGA|THICKET/ },
+  { key:"GRASS",    danger:0.8, place:"OUT IN THE OPEN GRASS",
+    match:/PASTURE|MEADOW|GRASS|STEPPE|PLAIN/ },
+  { key:"HILL",     danger:1,   place:"OVER THE RIDGE",
+    match:/HILL|DOWN|MOOR|RIDGE/ },
+  { key:"FARM",     danger:0.6, place:"ACROSS THE FURROWS",
+    match:/FIELD|FARM|CROP|ORCHARD|VINE/ },
+  { key:"MOUNTAIN", danger:1.6, place:"ON THE HIGH SLOPE",
+    match:/MOUNTAIN|PEAK|CRAG|ALP|SUMMIT/ },
+  { key:"SCRUB",    danger:1.4, place:"DEEP IN THE SCRUB",
+    match:/WILD|SCRUB|WASTE|BRUSH|HEATH|BRIAR/ },
+  { key:"TOWN",     danger:0.6, place:"ON THE ROAD IN",
+    match:/TOWN|CITY|VILLAGE|KEEP|HAMLET|PORT/ },
+  { key:"WATER",    danger:1.1, place:"AT THE WATER'S EDGE",
+    match:/LAKE|RIVER|WATER|MARSH|SWAMP|FEN|BOG|COAST|SEA/ },
+  { key:"DESERT",   danger:1.5, place:"OUT ON THE OPEN SAND",
+    match:/DESERT|SAND|DUNE|BARREN|SALT/ },
+  { key:"RUIN",     danger:1.5, place:"AMONG THE OLD STONES",
+    match:/RUIN|BARROW|TOMB|GRAVE|CRYPT/ },
+  { key:"UNDERGROUND", danger:1.6, place:"DOWN IN THE DARK",
+    match:/CAVE|GROTTO|TUNNEL|MINE|UNDERGROUND|CATACOMB|DELVE/ },
+  /* A camp is somewhere the party stops, or comes upon someone who has:
+     firelight, a watch, a night. It is watched ground, so it runs a
+     little cooler than the open country round it, and it is the one
+     place where company is likelier than wildlife. */
+  { key:"CAMP",     danger:0.8, place:"AT THE EDGE OF THE FIRELIGHT",
+    match:/CAMP|BIVOUAC|HEARTH|HALT/ }
+];
+var PROFILE_KEYS = PROFILES.map(function(p){ return p.key; });
+
+var NEUTRAL = { key:null, place:null, danger:1 };   // even odds, plain phrasing
+
+/* A lean is a multiplier on a kind's weight in one family of places.
+   Anything unlisted is 1: the kind rolls even there. */
+function leanOf(kind, terrain){
+  var key = terrain && terrain.profile;
+  if(!key || !kind.leans) return 1;
+  var v = kind.leans[key];
+  return (v === undefined || v === null) ? 1 : v;
+}
+
+/* Kept in a fixed order so a table compares equal to itself after a round
+   trip through a file. Unrecognized keys are preserved rather than
+   dropped: a table may be written against a longer profile list than
+   this one, and silently discarding a lean is worse than carrying it. */
+/* Two decimals, because a lean written to a file has to come back as the
+   same number. Zero is allowed and means what it says: not here. */
+function clampLean(n){
+  if(isNaN(n)) return 1;
+  return Math.max(0, Math.min(9.99, Math.round(n * 100) / 100));
+}
+/* Places renamed since a table may have been written. A lean on the old
+   name is read as the new one, unless the table already has both. */
+var LEAN_RENAMED = { CAVE:"UNDERGROUND" };
+function renameLeans(map){
+  Object.keys(LEAN_RENAMED).forEach(function(old){
+    var now = LEAN_RENAMED[old];
+    if(map[old] === undefined) return;
+    if(map[now] === undefined) map[now] = map[old];
+    delete map[old];
+  });
+  return map;
+}
+function orderLeans(map){
+  map = renameLeans(map);
+  var out = {}, extra = [];
+  PROFILE_KEYS.forEach(function(k){ if(map[k] !== undefined) out[k] = map[k]; });
+  Object.keys(map).forEach(function(k){
+    if(PROFILE_KEYS.indexOf(k) === -1) extra.push(k);
+  });
+  extra.sort().forEach(function(k){ out[k] = map[k]; });
+  return out;
+}
+
+function profileFor(name){
+  for(var i=0;i<PROFILES.length;i++){
+    if(PROFILES[i].match.test(name)) return PROFILES[i];
+  }
+  return NEUTRAL;
+}
+
+/* A kind can arrive with the wrong number of scale weights: a table saved
+   before a die was added to TIERS has one column too few, and one saved
+   after a die was removed has one too many. Neither is a corrupt table --
+   a missing scale is simply one the kind never rolls -- so the spread is
+   fitted to the tier list rather than refused. */
+function fitSpread(tiers){
+  return TIERS.map(function(t, i){
+    var w = (tiers || [])[i];
+    return (typeof w === "number" && isFinite(w) && w > 0) ? w : 0;
+  });
+}
+KINDS.forEach(function(k){ k.tiers = fitSpread(k.tiers); });
+
+/* What DEFAULTS goes back to. Taken here rather than beside KINDS because
+   a kind's leans are ordered against the place list, so the places have to
+   exist first. Nothing has edited KINDS by this point either way. */
+var DEFAULT_KINDS = KINDS.map(function(k){
+  return { id:k.id, name:k.name, w:k.w, fixed:k.fixed, counts:k.counts, threat:k.threat,
+           tiers:k.tiers.slice(),
+           rollFor:k.rollFor, leans:orderLeans(k.leans || {}),
+           solo:(k.solo||[]).slice(), few:(k.few||[]).slice(), many:(k.many||[]).slice(),
+           states:k.states.slice() };
+});
+
+/* HEXREALM's default table, plus UNDERGROUND, used until a file says
+   otherwise. UNDERGROUND is ours (it was CAVE before 0.11.0): a
+   hexcrawl's underground is somewhere the party goes rather than a tile
+   HEXREALM deals out, and a table that cannot roll down there
+   sends the GM to another tool for the one place encounters matter most.
+   It leans like the others and imports like the others -- a HEXREALM file
+   naming a cavern, a mine or a tunnel has always landed here. */
+var DEFAULT_TERRAIN_NAMES = ["FOREST","PASTURE","HILLS","FIELDS","MOUNTAINS",
+                             "WILDERNESS","TOWN","WATER","DESERT","UNDERGROUND","CAMP"];
+
+var TERRAINS = [];
+var terrainSource = "HEXREALM DEFAULTS";
+
+/* makeTerrains builds a list; setTerrains installs one. Keeping the two
+   apart is what lets a test roll in invented country without disturbing
+   the terrain the GM is actually using. */
+function makeTerrains(names){
+  return names.map(function(n){
+    var p = profileFor(n);
+    return {
+      name: n,
+      place: p.place || ("IN THE " + n),
+      profile: p.key,
+      danger: p.danger || 1,
+      known: p !== NEUTRAL
+    };
+  });
+}
+function setTerrains(names){
+  TERRAINS = makeTerrains(names);
+  return TERRAINS;
+}
+setTerrains(DEFAULT_TERRAIN_NAMES);
+
+/* Both a HEXREALM config and a saved map carry TERRAIN blocks; in a save
+   file every line is commented out, which is the only difference. */
+function parseTerrainNames(text){
+  var names = [], seen = {};
+  String(text).split(/\r?\n/).forEach(function(line){
+    var body = line.replace(/^#\s?/, "").trim();
+    var m = body.match(/^NAME[\s:=]+(.+)$/i);
+    if(!m) return;
+    var n = m[1].trim().toUpperCase().slice(0,12);
+    if(n && !seen[n]){ seen[n] = 1; names.push(n); }
+  });
+  return names;
+}
+
+/* ==================================================================
+   SCHEMA
+   One entry per field of an encounter kind. The console rows, the file
+   writer and the file reader are all built from this list, so a new
+   field is added once rather than in three places.
+================================================================== */
+/* `label` is what a screen reader says; `ui` is what the console prints
+   over the box. COL puts the field in one of the row's bands, and the
+   bands are described just below. */
+var FIELDS = [
+  { id:"name",    file:"NAME",    col:"c-head",   ui:"KIND",   label:"kind",
+    type:"text", cls:"name", len:20, trim:true, add:"SOMETHING NEW" },
+  { id:"w",       file:"WEIGHT",  col:"c-head",   ui:"WEIGHT", label:"weight",
+    type:"int", min:0, max:99, def:1, add:3 }
+]
+/* one column per tier, named after its die, so a tier added above turns
+   up in the console and in the file without a line written here */
+.concat(TIERS.map(function(t){
+  return { id:tierId(t), file:tierFile(t), col:"c-dice", ui:tierId(t),
+           label:tierId(t) + " weight, for a " + t.name.toLowerCase() + " encounter",
+           type:"int", min:0, max:99, def:0, add:t.fresh };
+}))
+.concat([
+  { id:"fixed",   file:"FIXED",   col:"c-nature", ui:"STAYS PUT", label:"stays put",
+    type:"bool", add:false },
+  { id:"counts",  file:"COUNTS",  col:"c-nature", ui:"COMES IN NUMBERS", label:"comes in numbers",
+    type:"bool", add:true },
+  { id:"threat",  file:"THREAT",  col:"c-nature", ui:"A THREAT",
+    label:"a threat: gets a Danger Die and needs successes",
+    type:"bool", add:true },
+  { id:"rollFor", file:"ROLL",    col:"c-roll",   ui:"DIE ASKS (SEVERAL)",
+    label:"what the die is for when there are several",
+    type:"text", cls:"roll", len:28, trim:true, add:"HOW MANY" },
+  { id:"solo",   file:"SOLO",    col:"c-lists", ui:"SOLITARY  (" + tierId(TIERS[0]) + " END)",
+    label:"solitary subjects, one per line",
+    type:"list", add:["SOMETHING YOU DID NOT EXPECT"] },
+  { id:"few",    file:"FEW",     col:"c-lists", ui:"A FEW",
+    label:"small-group subjects, one per line",
+    type:"list", add:[] },
+  { id:"many",   file:"MANY",    col:"c-lists", ui:"MANY  (" + tierId(TIERS[TIERS.length-1]) + " END)",
+    label:"many subjects, one per line",
+    type:"list", add:[] },
+  { id:"states",  file:"STATE",   col:"c-lists", ui:"STATES  (ONE PER LINE)",
+    label:"states, one per line",
+    type:"list", add:["JUST STANDING THERE"] },
+  { id:"leans",   file:"LEAN",    col:"c-lists", ui:"TERRAIN LEAN  (PLACE N)",
+    label:"terrain leans, one per line, as PLACE then a multiplier",
+    type:"leans", add:{} }
+]);
+
+/* The bands of a console row, in the order they are drawn. "each" gives
+   every field its own caption; "together" puts one caption over the lot
+   and lets each field caption itself inside. A field added to FIELDS with
+   a COL named here appears in the console without another line of code --
+   which is what this list was for in the first place, before the row was
+   built by hand and this went unused. */
+var COLUMNS = [
+  { col:"c-head",   band:"each" },
+  { col:"c-dice",   band:"together",
+    group:"SCALE  " + TIERS.map(tierId).join("  ") },
+  { col:"c-nature", band:"together", group:"NATURE" },
+  { col:"c-roll",   band:"each" }
+];
+var LIST_COLUMN = "c-lists";
+
+var FIELD_BY_FILE = {};
+FIELDS.forEach(function(f){ FIELD_BY_FILE[f.file] = f; });
+function fieldsIn(col){
+  return FIELDS.filter(function(f){ return f.col === col; });
+}
+/* the console edits everything as text; this is the way back out */
+function fieldToText(f, v){
+  if(f.type === "list")  return v.join("\n");
+  if(f.type === "leans") return Object.keys(v).map(function(k){
+    return k + " " + v[k];
+  }).join("\n");
+  return String(v);
+}
+
+function cleanField(f, v){
+  if(f.type === "int"){
+    var n = parseInt(v, 10);
+    if(isNaN(n)) n = f.def;
+    return Math.max(f.min, Math.min(f.max, n));
+  }
+  if(f.type === "bool"){
+    if(typeof v === "boolean") return v;
+    return /^(yes|true|1|fixed)$/i.test(String(v == null ? "" : v).trim());
+  }
+  if(f.type === "list"){
+    var list = v;
+    if(typeof list === "string") list = list.split(/\n/);
+    if(!list || !list.length) return [];
+    return list.map(function(x){ return String(x).replace(/\s+$/,""); })
+               .filter(function(x){ return x.replace(/\s/g,"").length; });
+  }
+  if(f.type === "leans"){
+    // accepts a map, or the lines a textarea and a file both arrive as
+    var out = {};
+    if(v && typeof v === "object" && !(v instanceof Array)){
+      Object.keys(v).forEach(function(k){
+        var n = parseFloat(v[k]);
+        if(!isNaN(n)) out[String(k).trim().toUpperCase()] = clampLean(n);
+      });
+      return orderLeans(out);
+    }
+    var lines = v;
+    if(typeof lines === "string") lines = lines.split(/\n/);
+    if(!lines || !lines.length) return {};
+    lines.forEach(function(line){
+      var m = String(line).trim().match(/^([A-Za-z][A-Za-z0-9]*)[\s:=]+([0-9]*\.?[0-9]+)$/);
+      if(m) out[m[1].toUpperCase()] = clampLean(parseFloat(m[2]));
+    });
+    return orderLeans(out);
+  }
+  /* Whatever was typed, trimmed and cut to length. Case is not decided
+     here: it is a matter of how the thing looks, and shout() sees to that
+     wherever the text is read out. */
+  var t = String(v == null ? "" : v);
+  if(f.trim) t = t.trim();
+  return t.slice(0, f.len);
+}
+function makeRecord(src){
+  var rec = {};
+  FIELDS.forEach(function(f){ rec[f.id] = cleanField(f, src ? src[f.id] : undefined); });
+  return rec;
+}
+function blankRecord(){
+  var rec = {};
+  FIELDS.forEach(function(f){ rec[f.id] = cleanField(f, f.add); });
+  return rec;
+}
+
+/* the console works in records; the roller works in kinds */
+function kindToRecord(k){
+  var src = {
+    name:k.name, w:k.w, fixed:k.fixed, counts:k.counts, threat:k.threat,
+    rollFor:k.rollFor,
+    solo:(k.solo||[]).slice(), few:(k.few||[]).slice(), many:(k.many||[]).slice(),
+    states:k.states.slice(), leans:k.leans || {}
+  };
+  TIERS.forEach(function(t, i){ src[tierId(t)] = (k.tiers || [])[i]; });
+  return makeRecord(src);
+}
+function recordToKind(r, id){
+  return {
+    id: id || idFrom(r.name),
+    name: r.name, w: r.w, fixed: r.fixed, counts: r.counts, threat: r.threat,
+    tiers: fitSpread(tierSpread(r)),
+    rollFor: r.rollFor,
+    solo: r.solo.slice(), few: r.few.slice(), many: r.many.slice(),
+    states: r.states.slice(), leans: orderLeans(r.leans || {})
+  };
+}
+
+/* An id is a kind's name with the punctuation taken out. It is what a
+   terrain lean and a saved file hold on to, so it has to survive a
+   rename -- which is why a row that already has one keeps it. */
+function idFrom(name){
+  return String(name).toLowerCase().replace(/[^a-z0-9]+/g,"") || "kind";
+}
+
+/* Ids for a whole table at once, which is the only way to get them right.
+   The old idFor() checked each candidate against the live KINDS -- the
+   table being replaced -- so a name freed up by the very edit being
+   applied still counted as taken. A second pass in applyKinds then
+   patched the collisions that caused by gluing the row number on the end
+   inside a while loop, which could spell "kind11111". Uniqueness belongs
+   to the table being built, so it is settled here, once. */
+function assignIds(records, origins){
+  var taken = {}, out = [];
+  for(var i=0;i<records.length;i++){
+    var wanted = (origins && origins[i]) || idFrom(records[i].name);
+    var id = wanted, n = 2;
+    while(taken[id]) id = wanted + (n++);
+    taken[id] = 1;
+    out.push(id);
+  }
+  return out;
+}
+
+/* ==================================================================
+   ROLLING
+   Nothing in this section reads a global or keeps a tally. A roll is a
+   function of the table you hand it and the terrain you ask about, which
+   is what lets the selftest below roll against a table of its own
+   invention without saving and restoring the live one first.
+================================================================== */
+/* Chance arrives as an argument, like everything else the roller needs.
+   Math.random is the one the table uses when it is being played; a test
+   hands in a seeded one and gets the same encounter every time.
+
+   Seeded chance is what the distribution tests below want. They compare a
+   sampled share against the share the table says, and with an unseedable
+   generator that comparison can only be made loosely and can still fail
+   on a bad afternoon -- a test that fails at random teaches you to ignore
+   it. Given a seed, the same 20,000 rolls happen every run, and the
+   tolerance goes back to meaning what it says. */
+function makeRng(seed){
+  var a = (seed >>> 0) || 1;
+  return function(){
+    a = (a + 0x6D2B79F5) >>> 0;
+    var t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pick(list, rng){ return list[Math.floor(rng() * list.length)]; }
+
+/* One weighted draw. This was written out three times -- for the kind,
+   for the tier, and for the subject pool -- and every copy ended with
+   "return the last one", which is not a rounding guard but a wrong answer
+   when nothing has any weight: a table of benched kinds always produced
+   the last kind, and a kind with no scale spread always rolled the
+   biggest die. Nothing wanted means a straight draw, not the far end. */
+function weightedPick(items, weightFor, rng){
+  if(!items || !items.length) return null;
+  var ws = [], total = 0, i;
+  for(i=0;i<items.length;i++){
+    var w = weightFor(items[i], i);
+    ws.push(w > 0 ? w : 0);
+    total += ws[i];
+  }
+  if(!(total > 0)) return items[Math.floor(rng() * items.length)];
+
+  var r = rng() * total;
+  for(i=0;i<items.length;i++){
+    if(!ws[i]) continue;
+    r -= ws[i];
+    if(r < 0) return items[i];
+  }
+  // floating-point dust only: the last item that could have been drawn
+  for(i=items.length-1;i>=0;i--) if(ws[i]) return items[i];
+  return items[items.length-1];
+}
+
+/* a kind's weight here, in this terrain */
+function weightOf(kind, terrain){
+  return kind.w * leanOf(kind, terrain);
+}
+function totalWeight(kinds, terrain){
+  return kinds.reduce(function(s,k){ return s + weightOf(k, terrain); }, 0);
+}
+
+/* an independent weighted draw: no bag, no memory */
+function rollKind(kinds, terrain, rng){
+  return weightedPick(kinds, function(k){ return weightOf(k, terrain); }, rng);
+}
+
+/* How a kind's scale leans here. A dangerous place makes the big end
+   of the die range likelier and the small end rarer; a settled one does
+   the reverse. The lean is applied a step at a time across the tiers,
+   so a town doesn't merely mute the extremes, it shifts the whole
+   distribution down one. */
+function tierWeights(kind, terrain){
+  var d = (terrain && terrain.danger) ? terrain.danger : 1;
+  return kind.tiers.map(function(w, i){
+    // steps away from the tier the terrain leaves alone: the one below it
+    // is divided by d, the one above multiplied, and so on outwards
+    return w * Math.pow(d, i - ORDINARY);
+  });
+}
+function rollTier(kind, terrain, rng){
+  var ws = tierWeights(kind, terrain);
+  return weightedPick(TIERS, function(t, i){ return ws[i]; }, rng);
+}
+
+/* the odds as they stand in a given terrain */
+function oddsIn(kinds, terrain){
+  var total = totalWeight(kinds, terrain);
+  return kinds.map(function(k){
+    var w = weightOf(k, terrain);
+    return { kind:k, weight:w, share: total ? w / total : 0 };
+  });
+}
+
+/* The number on the card is the caller's to supply: counting encounters
+   is the session's business, not the roller's. */
+function rollEncounter(kinds, terrain, n, rng){
+  var kind = rollKind(kinds, terrain, rng);
+  var tier = rollTier(kind, terrain, rng);
+  var tierIndex = TIERS.indexOf(tier);
+  var subject = subjectFor(kind, tierIndex, rng, terrain);
+  var solitary = (subject.pool === "solo");
+  return {
+    n: n,
+    terrain: terrain,
+    kind: kind,
+    tier: tier,
+    die: "d" + tier.die,
+    subject: subject.text,
+    subjectRaw: subject.raw,
+    crowd: subject.pool === "many" && !!kind.counts,
+    threat: !!kind.threat,
+    solitary: solitary,
+    // a lone hazard is not "just the one" of anything; only countable
+    // kinds get a count remarked on
+    sayOne: solitary && !!kind.counts,
+    // a lone subject is asked nothing: the Danger Die already says how
+    // dangerous it is. Only a group is rolled for, once, to size it.
+    question: solitary ? null : kind.rollFor,
+    state: pick(kind.states, rng),
+    where: pick(kind.fixed ? WHEREABOUTS : NEARNESS, rng)
+  };
+}
+
+/* The screen shouts; the table does not. A kind's name and its subjects
+   are kept as they were written and put into capitals here, at the point
+   of being read, so that what a file holds is what somebody typed. The
+   dice keep their small d, and a tier's note stays quiet on purpose. */
+function shout(s){ return String(s).toUpperCase(); }
+
+/* the one-line form, for the journal and the saved file */
+function oneLine(e){
+  return shout(e.terrain.name) + ": " + shout(e.kind.name) +
+         (e.threat ? " [DANGER " + e.die + " " + shout(e.tier.name) + "] -- "
+                   : " [" + shout(e.tier.name) + ", NOT A THREAT] -- ") +
+         shout(e.subject) + ", " + shout(e.state) + ", " + shout(e.where) + ".  " +
+         (e.sayOne ? "JUST THE ONE. " : "") +
+         (e.question ? "ROLL " + sizeRoll(e) + " ONCE FOR " + shout(e.question) + ". " : "") +
+         taskLine(e);
+}
+
+/* What the party is up against. A threat needs its successes; anything
+   else is scenery until it turns, and the card says what it would be. */
+function taskLine(e){
+  return e.threat ? SUCCESSES + " SUCCESSES TO SEE IT THROUGH."
+                  : "NOT A THREAT. IF IT TURNS INTO ONE, DANGER " + e.die + ".";
+}
+
+/* ==================================================================
+   DRAWING
+================================================================== */
+var elBanner = document.getElementById("banner");
+var elCard   = document.getElementById("card");
+var elRule2  = document.getElementById("rule2");
+var elLog    = document.getElementById("log");
+var elCmd    = document.getElementById("cmd");
+var elCursor = document.getElementById("cursor");
+var elTerrainKeys = document.getElementById("terrainKeys");
+
+/* A key is a span, not a button, so it needs the keyboard wired by hand.
+   Written out four times before this, and one of the four quietly did
+   something different from its mouse counterpart. */
+function onActivate(el, fn){
+  el.addEventListener("click", fn);
+  el.addEventListener("keydown", function(e){
+    if(e.key === "Enter" || e.key === " "){ e.preventDefault(); fn(); }
+  });
+}
+
+var RULE_W = 74;
+function rule(ch,n){ return new Array((n||RULE_W)+1).join(ch||"-"); }
+function center(s,n){
+  s = s.slice(0,n);
+  var extra = n - s.length, l = Math.floor(extra/2);
+  return new Array(l+1).join(" ") + s + new Array(extra-l+1).join(" ");
+}
+function padTo(s,n){
+  s = String(s).slice(0,n);
+  return s + new Array(n - s.length + 1).join(" ");
+}
+
+function drawChrome(){
+  var probe = document.createElement("span");
+  probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+  probe.textContent = new Array(41).join("0");
+  elBanner.appendChild(probe);
+  var cw = probe.getBoundingClientRect().width / 40;
+  elBanner.removeChild(probe);
+  var cols = Math.floor((elBanner.clientWidth || 320) / (cw || 8)) - 2;
+  RULE_W = Math.max(24, Math.min(74, cols));
+
+  elBanner.textContent =
+    "+" + rule("=") + "+\n" +
+    "|" + center("E N C O U N T E R S - A BEAT3 TOOL", RULE_W) + "|\n" +
+    "|" + center("WHAT IS OUT THERE, AND HOW NEAR", RULE_W) + "|\n" +
+    "+" + rule("=") + "+";
+  elRule2.textContent = rule("-");
+}
+
+/* wrap a sentence to the card width without breaking words */
+function wrap(text, width, indent){
+  var words = text.split(" "), lines = [], line = indent;
+  words.forEach(function(w){
+    if(line.length > indent.length && (line + " " + w).length > width){
+      lines.push(line); line = indent + w;
+    } else {
+      line = (line.length > indent.length) ? line + " " + w : line + w;
+    }
+  });
+  if(line.replace(/\s/g,"")) lines.push(line);
+  return lines;
+}
+
+function paintCard(e){
+  var w = RULE_W;
+  var out = [];
+  if(!e){
+    out.push("+" + rule("-", w) + "+");
+    out.push("|" + center("PRESS A TERRAIN TO SEE WHAT IS THERE", w) + "|");
+    out.push("+" + rule("-", w) + "+");
+  } else {
+    var head = " " + shout(e.terrain.name);
+    var tail = "No. " + e.n + " ";
+    out.push("+" + rule("-", w) + "+");
+    out.push("|" + head + padTo("", Math.max(0, w - head.length - tail.length)) + tail + "|");
+    out.push("+" + rule("-", w) + "+");
+    out.push("");
+    var badge = (e.threat ? "DANGER " + e.die + "  " : "") + shout(e.tier.name);
+    out.push("  " + padTo(shout(e.kind.name), Math.max(1, w - 4 - badge.length)) + badge + "  ");
+    out.push("");
+    wrap(shout(e.subject + ", " + e.state + "."), w - 2, "  ").forEach(function(l){ out.push(l); });
+    wrap(shout(e.where + ", " + e.terrain.place + "."), w - 2, "  ").forEach(function(l){ out.push(l); });
+    out.push("");
+    wrap((e.sayOne ? "JUST THE ONE.  " : "") +
+         (e.question ? "ROLL " + sizeRoll(e).replace(" ", "\u00a0").replace(" ", "\u00a0") + " ONCE FOR " + shout(e.question) + ".  " : "") +
+         // keep "DANGER d4" on one line when the card wraps
+         taskLine(e).replace("DANGER ", "DANGER\u00a0"),
+         w - 2, "  ").forEach(function(l){ out.push(l); });
+  }
+
+  elCard.textContent = "";
+  out.forEach(function(line, i){
+    var span = document.createElement("span");
+    span.className = "ln anim";
+    span.style.animationDelay = (i * 30) + "ms";
+    span.textContent = line.length ? line : " ";
+    elCard.appendChild(span);
+  });
+}
+
+/* ---------- journal ---------- */
+var queue = [], typing = false;
+var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function print(text, cls){ queue.push({t:text, c:cls||""}); pump(); }
+function echo(text){ print(text, "echo"); }
+function pump(){
+  if(typing || !queue.length) return;
+  typing = true;
+  var item = queue.shift();
+  var div = document.createElement("div");
+  if(item.c) div.className = item.c;
+  elLog.appendChild(div);
+  while(elLog.children.length > 60) elLog.removeChild(elLog.firstChild);
+  if(reduced || item.t.length > 90){
+    div.textContent = item.t;
+    elLog.scrollTop = elLog.scrollHeight;
+    typing = false; pump(); return;
+  }
+  var i = 0;
+  (function step(){
+    div.textContent = item.t.slice(0, ++i);
+    elLog.scrollTop = elLog.scrollHeight;
+    if(i < item.t.length) setTimeout(step, 7);
+    else { typing = false; pump(); }
+  })();
+}
+
+/* ---------- the session record ----------
+   All of the memory in the program is here: how many rolls, where the
+   last one was, and what they said. The roller has none of it. */
+var journal = [];
+var count = 0;
+var lastTerrain = null;
+
+/* At the table, chance should be chance. Only the selftest seeds it. */
+var SESSION_RNG = Math.random;
+
+function encounter(terrain){
+  var e = rollEncounter(KINDS, terrain, count + 1, SESSION_RNG);
+  count = e.n;
+  lastTerrain = terrain;
+  journal.push(e);
+  paintCard(e);
+  print(("  " + e.n + ". ").slice(-6) + oneLine(e));
+  return e;
+}
+
+/* ==================================================================
+   COMMANDS
+================================================================== */
+function terrainByName(word){
+  word = word.trim().toUpperCase();
+  for(var i=0;i<TERRAINS.length;i++){
+    if(TERRAINS[i].name === word) return TERRAINS[i];
+  }
+  return null;
+}
+
+var COMMANDS = [
+  { name:"<TERRAIN>", help:"ROLL AN ENCOUNTER IN THAT TERRAIN",
+    match:function(cmd){ return terrainByName(cmd); },
+    run:function(t){ encounter(t); } },
+
+  { name:"AGAIN", help:"ROLL AGAIN IN THE SAME TERRAIN",
+    alias:["again","a","more","re","reroll"],
+    run:function(){
+      if(!lastTerrain){ print("WHERE? PRESS A TERRAIN FIRST."); return; }
+      encounter(lastTerrain);
+    } },
+
+  { name:"TABLE", help:"SHOW THE ODDS, PLAIN OR FOR ONE TERRAIN",
+    match:function(cmd){
+      var m = cmd.match(/^(?:table|odds|weights|chances)(?:\s+(.+))?$/);
+      return m ? (m[1] ? (terrainByName(m[1]) || {miss:m[1]}) : {}) : null;
+    },
+    run:function(arg){
+      if(arg && arg.miss){
+        print("I DO NOT KNOW A TERRAIN CALLED " + arg.miss.toUpperCase() + ".");
+        return;
+      }
+      var here = (arg && arg.name) ? arg : lastTerrain;
+      print("THE TABLE  (BASE RATIO " + KINDS.map(function(k){ return k.w; }).join(":") + ")");
+      var base = oddsIn(KINDS, null), local = here ? oddsIn(KINDS, here) : null;
+      KINDS.forEach(function(k, i){
+        var line = "  " + padTo(shout(k.name), 20) + padTo((100*base[i].share).toFixed(1) + "%", 8);
+        if(local){
+          var shift = local[i].share - base[i].share;
+          line += padTo((100*local[i].share).toFixed(1) + "%", 8) +
+                  (Math.abs(shift) < 0.001 ? "  --" :
+                   (shift > 0 ? "  UP" : "  DOWN"));
+        }
+        print(line);
+      });
+      print("");
+      print("THE DICE" + (here ? "  IN " + here.name : ""));
+      KINDS.forEach(function(k){
+        var ws = tierWeights(k, here), total = ws.reduce(function(a,b){ return a+b; }, 0);
+        var spread = TIERS.map(function(t,i){
+          return "d" + t.die + " " + Math.round(100*ws[i]/total) + "%";
+        }).join("   ");
+        print("  " + padTo(shout(k.name), 20) + spread);
+      });
+      print("  ROLL THE DIE FOR SCALE: " +
+            KINDS.map(function(k){ return k.rollFor.toLowerCase(); }).join(", ") + ".");
+      if(local) print("  (SECOND COLUMN IS " + here.name + ")");
+      else      print("  PRESS A TERRAIN, OR TRY TABLE FOREST, TO SEE HOW IT SHIFTS.");
+      print("EVERY ROLL IS INDEPENDENT: THE TABLE HAS NO MEMORY OF THE LAST ONE.");
+    } },
+
+  { name:"IMPORT", help:"READ A TABLE, A HEXREALM CONFIG, OR A SAVED MAP",
+    alias:["terrain","terrains","import","load","open"],
+    run:function(){
+      elFile.click();
+      print("CHOOSE A FILE -- AN ENCOUNTER TABLE, OR A HEXREALM CONFIG OR MAP.");
+    } },
+
+  { name:"DEFAULTS", help:"GO BACK TO THE DEFAULT TERRAIN",
+    alias:["defaults","default","reset"],
+    run:function(){
+      setTerrains(DEFAULT_TERRAIN_NAMES);
+      terrainSource = "HEXREALM DEFAULTS";
+      buildTerrainKeys();
+      lastTerrain = null;
+      print("BACK TO THE DEFAULTS: " + TERRAINS.map(function(t){ return t.name; }).join(", ") + ".");
+    } },
+
+  { name:"ADMIN", help:"OPEN THE ENCOUNTER TABLE FOR EDITING",
+    alias:["admin","table edit","edit","config","configure"],
+    run:function(){ toggleAdmin(); } },
+
+  /* EXPORT writes the table, SAVE writes the session. They used to both
+     claim "export"; EXPORT is earlier in this list, so SAVE's copy of it
+     had never once run. The word belongs to the table. */
+  { name:"EXPORT", help:"WRITE THE ENCOUNTER TABLE TO A FILE",
+    alias:["export","savetable","table save"],
+    run:function(){ exportKinds(); } },
+
+  { name:"SAVE", help:"WRITE THIS SESSION'S ENCOUNTERS TO A TEXT FILE",
+    alias:["save","carve","record"],
+    run:function(){ save(); } },
+
+  { name:"CLEAR", help:"WIPE THE JOURNAL (THE SESSION RECORD IS KEPT)",
+    alias:["clear","cls"],
+    run:function(){ elLog.textContent = ""; queue.length = 0; } },
+
+  { name:"SCREEN", help:"LIGHT, DARK OR GREEN: SCREEN CYCLES THEM, SCREEN GREEN PICKS ONE",
+    alias:["screen","theme"],
+    match:function(c){ var m = c.match(/^(?:screen|theme)\s+(light|dark|green)$/); return m ? { t:m[1].toUpperCase() } : null; },
+    run:function(a){ cycleTheme(a && a.t); } },
+
+  { name:"HELP", help:"THIS LIST",
+    alias:["help","?","h"],
+    run:function(){ helpLines().forEach(function(l){ print(l); }); } },
+
+  { name:"SELFTEST", hidden:true,
+    alias:["selftest","test","diagnose"],
+    run:function(){ selftest(); } }
+];
+
+function helpLines(){
+  var out = ["COMMANDS:"];
+  COMMANDS.forEach(function(c){
+    if(c.hidden || !c.help) return;
+    out.push("  " + padTo(c.name, 12) + c.help);
+  });
+  out.push("TERRAINS: " + TERRAINS.map(function(t){ return t.name; }).join(", ") + ".");
+  out.push("OR PRESS A TERRAIN KEY. EACH PRESS IS ONE ROLL.");
+  return out;
+}
+
+/* Two passes, and the order matters. A command that spells its names out
+   is checked before any that recognizes a shape, because TABLE answers to
+   "table <anything>" and would otherwise swallow ADMIN's "table edit" and
+   EXPORT's "table save" -- as it did, silently, for both. The cost is that
+   a terrain named after a command can only be reached by its key. */
+function run(raw){
+  var line = String(raw).trim();
+  if(!line) return;
+  echo("> " + line.toUpperCase());
+  var cmd = line.toLowerCase();
+
+  for(var i=0;i<COMMANDS.length;i++){
+    if(COMMANDS[i].alias && COMMANDS[i].alias.indexOf(cmd) !== -1){
+      COMMANDS[i].run(null); return;
+    }
+  }
+  for(var j=0;j<COMMANDS.length;j++){
+    if(!COMMANDS[j].match) continue;
+    var hit = COMMANDS[j].match(cmd);
+    if(hit){ COMMANDS[j].run(hit === true ? null : hit); return; }
+  }
+  print("I DO NOT KNOW WHERE " + cmd.toUpperCase() + " IS.  TRY HELP.");
+}
+
+/* Handing the browser a file. The session and the table both do it, and
+   both used to spell out the whole blob-anchor-click-revoke dance. */
+function download(name, text){
+  var url = URL.createObjectURL(new Blob([text], {type:"text/plain;charset=utf-8"}));
+  var a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 800);
+  return name;
+}
+
+function save(){
+  if(!journal.length){ print("NOTHING HAS HAPPENED YET."); return; }
+  var out = [];
+  out.push("ENCOUNTERS v" + VERSION);
+  out.push(journal.length + (journal.length===1?" ENCOUNTER  ":" ENCOUNTERS  ") +
+           new Date().toISOString().slice(0,10));
+  out.push("");
+  journal.forEach(function(e){
+    out.push(("   " + e.n + ".").slice(-5) + " " + oneLine(e));
+  });
+  out.push("");
+  var name = download("encounters-" + journal.length + ".txt", out.join("\n") + "\n");
+  print("THE SESSION IS WRITTEN TO " + name.toUpperCase());
+}
+
+/* ---------- reading a HEXREALM file ---------- */
+var elFile = document.getElementById("terrainfile");
+
+function ingestTerrain(text, source){
+  text = usSpelling(text);
+  var names = parseTerrainNames(text);
+  if(!names.length){
+    print("THERE ARE NO TERRAIN NAMES IN THAT FILE.");
+    return;
+  }
+  setTerrains(names);
+  terrainSource = source;
+  buildTerrainKeys();
+  lastTerrain = null;
+  print("TERRAIN FROM " + source + ": " +
+        TERRAINS.map(function(t){ return t.name; }).join(", ") + ".");
+  var strangers = TERRAINS.filter(function(t){ return !t.known; });
+  if(strangers.length){
+    print("  " + strangers.map(function(t){ return t.name; }).join(", ") +
+          (strangers.length===1 ? " IS NOT A PLACE I KNOW, SO IT ROLLS EVEN ODDS."
+                                : " ARE NOT PLACES I KNOW, SO THEY ROLL EVEN ODDS."));
+  }
+}
+
+/* one door for both kinds of file: an encounter table has KIND blocks,
+   a HEXREALM config or saved map has TERRAIN blocks */
+function ingestFile(text, source){
+  text = usSpelling(text);
+  if(looksLikeKinds(text)) ingestKinds(text, source);
+  else                     ingestTerrain(text, source);
+}
+
+/* A file arrives two ways -- chosen, or dropped -- and both end here.
+   The dropped one used to have no error handler at all. */
+function readFile(f){
+  if(!f) return;
+  var fr = new FileReader();
+  fr.onload  = function(){ ingestFile(fr.result, f.name.toUpperCase()); };
+  fr.onerror = function(){ print("THAT FILE COULD NOT BE READ."); };
+  fr.readAsText(f);
+}
+
+elFile.addEventListener("change", function(){
+  readFile(elFile.files && elFile.files[0]);
+  elFile.value = "";
+});
+
+["dragenter","dragover"].forEach(function(ev){
+  document.getElementById("screen").addEventListener(ev, function(e){ e.preventDefault(); });
+});
+document.getElementById("screen").addEventListener("drop", function(e){
+  e.preventDefault();
+  readFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+});
+
+/* ==================================================================
+   THE CONSOLE
+================================================================== */
+var elAdmin  = document.getElementById("admin");
+var elKRows  = document.getElementById("krows");
+var elAMsg   = document.getElementById("adminMsg");
+var elARatio = document.getElementById("adminRatio");
+
+function amsg(t){ elAMsg.textContent = t; }
+
+function makeKindRow(src, origin){
+  var rec = makeRecord(src);
+  var row = document.createElement("div");
+  row.className = "krow";
+  var inputs = {};
+
+  function labeled(text, node, cls){
+    var wrap = document.createElement("div");
+    if(cls) wrap.className = cls;
+    var l = document.createElement("label");
+    l.textContent = text;
+    wrap.appendChild(l); wrap.appendChild(node);
+    return wrap;
+  }
+  /* One control per field, chosen by its type. Everything the console
+     knows about a field it reads off the schema, so a field added to
+     FIELDS turns up here on its own. */
+  function controlFor(f){
+    var i;
+    if(f.type === "int"){
+      i = document.createElement("input");
+      i.type = "number"; i.className = "num";
+      i.min = f.min; i.max = f.max; i.step = "1"; i.value = rec[f.id];
+    } else if(f.type === "bool"){
+      i = document.createElement("input");
+      i.type = "checkbox"; i.checked = !!rec[f.id];
+    } else if(f.type === "list" || f.type === "leans"){
+      i = document.createElement("textarea");
+      i.value = fieldToText(f, rec[f.id]);
+      i.spellcheck = false;
+    } else {
+      i = document.createElement("input");
+      i.className = f.cls || ""; i.value = rec[f.id];
+      i.maxLength = f.len; i.spellcheck = false;
+    }
+    i.setAttribute("aria-label", f.label);
+    inputs[f.id] = i;
+    return i;
+  }
+  /* a checkbox wants its caption beside it, not above it */
+  function ticked(f){
+    var wrap = document.createElement("label");
+    wrap.className = "fixed";
+    wrap.appendChild(controlFor(f));
+    wrap.appendChild(document.createTextNode(f.ui));
+    return wrap;
+  }
+
+  /* line one: the bands, in the order COLUMNS names them */
+  var head = document.createElement("div");
+  head.className = "line";
+  COLUMNS.forEach(function(c){
+    var fields = fieldsIn(c.col);
+    if(!fields.length) return;
+    if(c.band === "each"){
+      fields.forEach(function(f){ head.appendChild(labeled(f.ui, controlFor(f))); });
+      return;
+    }
+    var cell = document.createElement("div");
+    var cap = document.createElement("label");
+    cap.textContent = c.group;
+    cell.appendChild(cap);
+    if(fields.every(function(f){ return f.type === "bool"; })){
+      fields.forEach(function(f){ cell.appendChild(ticked(f)); });
+    } else {
+      var strip = document.createElement("div");
+      strip.className = "dice";
+      fields.forEach(function(f){ strip.appendChild(controlFor(f)); });
+      cell.appendChild(strip);
+    }
+    head.appendChild(cell);
+  });
+
+  var del = document.createElement("span");
+  del.className = "del"; del.tabIndex = 0; del.textContent = "[X]";
+  del.title = "remove this kind";
+  var delCell = document.createElement("div");
+  var dl = document.createElement("label"); dl.textContent = "DEL";
+  delCell.appendChild(dl); delCell.appendChild(del);
+  head.appendChild(delCell);
+  row.appendChild(head);
+
+  /* line two: the lists, likewise */
+  var lists = document.createElement("div");
+  lists.className = "lists";
+  fieldsIn(LIST_COLUMN).forEach(function(f){
+    lists.appendChild(labeled(f.ui, controlFor(f)));
+  });
+  row.appendChild(lists);
+
+  var odds = document.createElement("div");
+  odds.className = "odds";
+  row.appendChild(odds);
+
+  row._origin = origin || null;
+  row._get = function(){
+    var out = {};
+    FIELDS.forEach(function(f){
+      var el = inputs[f.id];
+      var v = (f.type === "bool") ? el.checked : el.value;
+      out[f.id] = cleanField(f, v);
+    });
+    return out;
+  };
+  row._refresh = function(){
+    var r = row._get();
+    var combos = (r.solo.length + r.few.length + r.many.length) * r.states.length;
+    var spread = tierSpread(r);
+    var dTotal = spread.reduce(function(a,b){ return a + b; }, 0);
+    var leanCount = Object.keys(r.leans).length;
+    odds.textContent = combos + " COMBINATION" + (combos===1?"":"S") +
+      "   SCALE " + (dTotal ? spread.join(":")
+                            : "NONE SET -- WILL ROLL " + tierId(ORDINARY_TIER)) +
+      "   LEAN " + (leanCount ? leanCount + " PLACE" + (leanCount===1?"":"S") : "EVEN EVERYWHERE") +
+      (r.w === 0 ? "   BENCHED (WEIGHT 0)" : "");
+  };
+  Object.keys(inputs).forEach(function(id){
+    /* "input" covers typing and ticking alike, so listening for "change"
+       as well only ran the same refresh twice per keystroke */
+    inputs[id].addEventListener("input", function(){ row._refresh(); refreshRatio(); });
+  });
+  function remove(){
+    if(elKRows.children.length <= 1){ amsg("A TABLE NEEDS AT LEAST ONE KIND."); return; }
+    elKRows.removeChild(row); refreshRatio();
+    amsg("REMOVED. NOTHING IS COMMITTED UNTIL YOU APPLY.");
+  }
+  onActivate(del, remove);
+
+  row._refresh();
+  return row;
+}
+
+function readKindRows(){
+  return Array.prototype.map.call(elKRows.children, function(r){ return r._get(); });
+}
+function rowOrigins(){
+  return Array.prototype.map.call(elKRows.children, function(r){ return r._origin; });
+}
+function refreshRatio(){
+  var rows = readKindRows();
+  var total = rows.reduce(function(a,r){ return a + r.w; }, 0);
+  elARatio.textContent = "RATIO " + rows.map(function(r){ return r.w; }).join(":") +
+                         "   TOTAL " + total;
+}
+function fillKindRows(records, ids){
+  elKRows.textContent = "";
+  records.forEach(function(r, i){
+    elKRows.appendChild(makeKindRow(r, ids ? ids[i] : null));
+  });
+  refreshRatio();
+}
+
+/* What a table has to be before it can be played: every kind named, every
+   kind able to produce something, and somebody able to turn up at all.
+   The first complaint, or null. Separate from applying it because the
+   file reader wants to ask the same question. */
+function faultIn(rows){
+  if(!rows.length) return "A TABLE NEEDS AT LEAST ONE KIND.";
+  for(var i=0;i<rows.length;i++){
+    var r = rows[i];
+    if(!r.name) return "EVERY KIND NEEDS A NAME.";
+    if(!(r.solo.length + r.few.length + r.many.length)){
+      return r.name + " HAS NO SUBJECTS IN ANY SCALE.";
+    }
+    if(!r.states.length) return r.name + " HAS NO STATES.";
+    // a misspelt place in a tag would quietly hide the subject everywhere
+    var all = r.solo.concat(r.few, r.many);
+    for(var j=0;j<all.length;j++){
+      var tag = subjectTag(all[j]);
+      if(!tag) continue;
+      if(!tag.places.length) return shout(all[j]) + ": THE TAG NAMES NO PLACE.";
+      for(var t=0;t<tag.places.length;t++){
+        if(PROFILE_KEYS.indexOf(tag.places[t]) === -1){
+          return shout(all[j]) + ": " + tag.places[t] + " IS NOT A PLACE. USE " + PROFILE_KEYS.join(" ") + ".";
+        }
+      }
+    }
+  }
+  if(!(rows.reduce(function(a,r){ return a + r.w; }, 0) > 0)){
+    return "AT LEAST ONE KIND MUST HAVE A WEIGHT ABOVE ZERO.";
+  }
+  return null;
+}
+
+function recordsToKinds(rows, ids){
+  return rows.map(function(r, i){
+    var k = recordToKind(r, ids[i]);
+    // a kind with no spread at all falls back to the ordinary die alone
+    if(!k.tiers.some(function(w){ return w > 0; })){
+      k.tiers = TIERS.map(function(t){ return t.ordinary ? 1 : 0; });
+    }
+    return k;
+  });
+}
+
+function reportApplied(){
+  var benched = KINDS.filter(function(k){ return k.w <= 0; }).length;
+  amsg("APPLIED. " + KINDS.length + " KIND" + (KINDS.length===1?"":"S") +
+       ", RATIO " + KINDS.map(function(k){ return k.w; }).join(":") +
+       (benched ? "  (" + benched + " BENCHED AT ZERO)" : "") + ".");
+  print("THE TABLE IS REWRITTEN: " + KINDS.map(function(k){ return shout(k.name); }).join(", ") + ".");
+  var strangers = KINDS.filter(function(k){ return !Object.keys(k.leans).length; });
+  if(strangers.length){
+    print("  " + strangers.map(function(k){ return shout(k.name); }).join(", ") +
+          (strangers.length===1 ? " HAS" : " HAVE") +
+          " NO TERRAIN LEAN, SO " + (strangers.length===1 ? "IT ROLLS" : "THEY ROLL") +
+          " EVEN EVERYWHERE.  PLACES: " + PROFILE_KEYS.join(", ") + ".");
+  }
+}
+
+/* check it, build it, put it back in the rows, say what happened */
+function applyKinds(){
+  var rows = readKindRows();
+  var fault = faultIn(rows);
+  if(fault){ amsg(fault); return false; }
+
+  var ids = assignIds(rows, rowOrigins());
+  KINDS = recordsToKinds(rows, ids);
+  fillKindRows(KINDS.map(kindToRecord), ids);
+  reportApplied();
+  return true;
+}
+
+function openAdmin(){
+  fillKindRows(KINDS.map(kindToRecord), KINDS.map(function(k){ return k.id; }));
+  elAdmin.hidden = false;
+  amsg("EDIT FREELY. EXPORT WRITES THIS TABLE TO A FILE; IMPORT READS ONE BACK.");
+  print("TABLE CONSOLE OPEN.");
+}
+function closeAdmin(){ elAdmin.hidden = true; print("TABLE CONSOLE CLOSED."); refocus(); }
+function toggleAdmin(){ if(elAdmin.hidden) openAdmin(); else closeAdmin(); }
+
+function exportKinds(){
+  var rows = elAdmin.hidden ? KINDS.map(kindToRecord) : readKindRows();
+  var ids  = elAdmin.hidden ? KINDS.map(function(k){ return k.id; }) : rowOrigins();
+  var name = download("encounters-table_" + VERSION + ".cfg", serializeKinds(rows, ids));
+  amsg("TABLE WRITTEN TO " + name.toUpperCase());
+  print("THE ENCOUNTER TABLE IS COPIED OUT TO " + name.toUpperCase());
+}
+
+function ingestKinds(text, source){
+  text = usSpelling(text);
+  var res = parseKinds(text);
+  if(!res.rows.length){
+    amsg("NO KIND BLOCKS IN THAT FILE.");
+    print("THAT FILE CARRIES NO ENCOUNTER TABLE I CAN READ.");
+    res.errs.slice(0,3).forEach(function(e){ print("  " + e); });
+    return;
+  }
+  /* Choosing a file is already a decision, so this applies at once rather
+     than leaving the table loaded but not in play -- the same as loading
+     terrain. The console's own APPLY governs what you type into it, which
+     is what its note now says. What is worth saying out loud is that the
+     rows you were editing are gone. */
+  var pending = !elAdmin.hidden && elKRows.children.length;
+  if(elAdmin.hidden) openAdmin();
+  fillKindRows(res.rows, res.ids);
+
+  var kinds = res.rows.length + " KIND" + (res.rows.length===1?"":"S");
+  if(applyKinds()){
+    print("READ " + kinds + " FROM " + source + ", AND PUT IT STRAIGHT INTO PLAY.");
+  } else {
+    // loaded into the rows, but not fit to roll with; amsg says why
+    print("READ " + kinds + " FROM " + source +
+          ", BUT THE TABLE IS NOT FIT TO PLAY YET -- SEE THE CONSOLE.");
+  }
+  if(pending) print("  WHATEVER WAS IN THE CONSOLE BEFORE HAS BEEN REPLACED.");
+  res.errs.slice(0,3).forEach(function(e){ print("  " + e); });
+}
+
+Array.prototype.forEach.call(document.querySelectorAll("[data-admin]"), function(k){
+  function act(){
+    var a = k.dataset.admin;
+    if(a === "add"){
+      elKRows.appendChild(makeKindRow(blankRecord(), null));
+      refreshRatio();
+      amsg("ROW ADDED. APPLY TO PUT IT IN THE TABLE.");
+    }
+    else if(a === "apply")  applyKinds();
+    else if(a === "export") exportKinds();
+    else if(a === "import") elFile.click();
+    else if(a === "defaults"){
+      fillKindRows(DEFAULT_KINDS.map(kindToRecord), DEFAULT_KINDS.map(function(x){ return x.id; }));
+      amsg("DEFAULTS LOADED. APPLY TO COMMIT.");
+    }
+    else if(a === "close")  closeAdmin();
+  }
+  onActivate(k, act);
+});
+
+/* ==================================================================
+   THE ENCOUNTER TABLE AS A FILE
+   The same shape as HEXREALM's config: one block per entry, one field
+   per line, anything whitespace-sensitive in brackets. Lists repeat
+   their keyword rather than being delimited, because a subject may
+   contain any punctuation it likes.
+================================================================== */
+function serializeKinds(records, ids){
+  var out = [];
+  out.push("# ENCOUNTERS TABLE  --  ENCOUNTERS-TABLE_" + VERSION + ".CFG");
+  out.push("# WRITTEN BY ENCOUNTERS v" + VERSION);
+  out.push("# SAVED " + new Date().toISOString().slice(0,19).replace("T"," "));
+  out.push("#");
+  out.push("# ONE BLOCK PER KIND. WEIGHT IS A RATIO AGAINST THE OTHER KINDS.");
+  out.push("# " + TIERS.map(tierFile).join(" ") + " ARE THE ODDS OF EACH SCALE FOR THIS KIND.");
+  out.push("# FIXED YES MEANS IT DOES NOT APPROACH: IT IS SOMEWHERE, NOT AT");
+  out.push("# SOME DISTANCE. SUBJECT AND STATE LINES REPEAT, ONE EACH.");
+  out.push("# LEAN LINES REPEAT TOO: A PLACE AND A MULTIPLIER ON THIS KIND'S");
+  out.push("# WEIGHT THERE. ANY PLACE NOT LISTED ROLLS EVEN. THE PLACES ARE:");
+  out.push("# " + PROFILE_KEYS.join(", ") + ".");
+  out.push("# LINES STARTING WITH # ARE IGNORED.");
+  out.push("");
+  records.forEach(function(r, i){
+    out.push("KIND");
+    if(ids && ids[i]) out.push("  ID      " + ids[i]);
+    FIELDS.forEach(function(f){
+      // pad to a column, but never past the key itself: a key exactly as
+      // long as the column would touch its own value and become unreadable
+      var key = (f.file + "          ").slice(0, Math.max(8, f.file.length + 2));
+      if(f.type === "list"){
+        r[f.id].forEach(function(item){ out.push("  " + key + "[" + item + "]"); });
+      } else if(f.type === "leans"){
+        Object.keys(r[f.id]).forEach(function(place){
+          out.push("  " + key + "[" + place + " " + r[f.id][place] + "]");
+        });
+      } else if(f.type === "bool"){
+        out.push("  " + key + (r[f.id] ? "YES" : "NO"));
+      } else {
+        out.push("  " + key + r[f.id]);
+      }
+    });
+    out.push("");
+  });
+  return out.join("\n");
+}
+
+function bracketed(v){
+  var a = v.indexOf("["), b = v.lastIndexOf("]");
+  return (a !== -1 && b > a) ? v.slice(a+1, b) : v.trim();
+}
+
+function parseKinds(text){
+  var lines = String(text).split(/\r?\n/);
+  var rows = [], ids = [], cur = null, curId = null, errs = [], legacy = false;
+
+  function close(){
+    if(!cur) return;
+    if(cur.counts === undefined && cur.rollFor !== undefined){
+      cur.counts = /HOW MANY/i.test(String(cur.rollFor));   // read from the older wording
+    }
+    // before 0.12.0 every kind was a threat
+    if(cur.threat === undefined) cur.threat = "YES";
+    var rec = makeRecord(cur);
+    if(!rec.name) errs.push("A KIND BLOCK HAS NO NAME (LINE " + cur._line + ")");
+    else if(!(rec.solo.length + rec.few.length + rec.many.length))
+      errs.push(rec.name + " HAS NO SUBJECTS IN ANY SCALE");
+    else if(!rec.states.length)   errs.push(rec.name + " HAS NO STATES");
+    else { rows.push(rec); ids.push(curId); }
+    cur = null; curId = null;
+  }
+
+  for(var i=0;i<lines.length;i++){
+    var body = lines[i].replace(/^#\s?/, "").trim();
+    if(!body || lines[i].trim().charAt(0) === "#" && !/^(KIND|ID|[A-Z]+)\b/.test(body)) continue;
+    if(lines[i].trim().charAt(0) === "#") continue;
+    if(/^kind$/i.test(body)){ close(); cur = { _line:i+1 }; continue; }
+
+    var m = body.match(/^([A-Za-z0-9]+)[\s:=]+(.*)$/);
+    if(!m){ errs.push("LINE " + (i+1) + " MAKES NO SENSE: " + body.slice(0,30)); continue; }
+    if(!cur){ errs.push("LINE " + (i+1) + " SITS OUTSIDE ANY KIND BLOCK"); continue; }
+
+    var key = m[1].toUpperCase(), value = m[2];
+    if(key === "ID"){ curId = value.trim().toLowerCase(); continue; }
+    if(key === "SUBJECT"){          // written by v0.4.0, before scale pools
+      key = "SOLO";
+      if(!legacy){ legacy = true; errs.push("SUBJECT LINES WERE READ AS SOLITARY -- CHECK THE SCALE POOLS"); }
+    }
+    if(key === "SOLOROLL") continue;  // written before 0.10.0; a lone subject now asks nothing
+    var f = FIELD_BY_FILE[key];
+    if(!f){ errs.push("LINE " + (i+1) + ": UNKNOWN FIELD " + key); continue; }
+
+    if(f.type === "list" || f.type === "leans"){
+      // both repeat their keyword; cleanField turns the lines into a map
+      if(!cur[f.id]) cur[f.id] = [];
+      cur[f.id].push(bracketed(value));
+    } else if(f.type === "int"){
+      if(!/^\d+$/.test(value.trim())){
+        errs.push("LINE " + (i+1) + ": " + f.file + " MUST BE A WHOLE NUMBER");
+        continue;
+      }
+      cur[f.id] = value.trim();
+    } else {
+      cur[f.id] = value.trim();
+    }
+  }
+  close();
+  return { rows:rows, ids:ids, errs:errs };
+}
+
+/* saves and tables written before the American spelling are read the American way */
+function usSpelling(text){
+  return String(text).replace(/centred|centre|flavour|honour|harbour|colour|labelled|recognis|generalis|apologis|normalis|summaris|capitalis|neighbour|favour|behaviour|traveller|travelling|armoury|draught|defence/gi, function(w){
+    var m = { centred:"centered", centre:"center", flavour:"flavor", honour:"honor", harbour:"harbor", colour:"color", labelled:"labeled",
+      recognis:"recogniz", generalis:"generaliz", apologis:"apologiz", normalis:"normaliz", summaris:"summariz", capitalis:"capitaliz",
+      neighbour:"neighbor", favour:"favor", behaviour:"behavior", traveller:"traveler", travelling:"traveling", armoury:"armory",
+      draught:"draft", defence:"defense" }[w.toLowerCase()];
+    return w === w.toUpperCase() ? m.toUpperCase() : (w.charAt(0) === w.charAt(0).toUpperCase() ? m.charAt(0).toUpperCase() + m.slice(1) : m);
+  });
+}
+
+function looksLikeKinds(text){ return /^\s*KIND\s*$/im.test(String(text)); }
+
+/* ==================================================================
+   SELFTEST
+================================================================== */
+function eq(got, want, label){
+  return (got === want) ? null : label + ": EXPECTED " + JSON.stringify(want) + ", GOT " + JSON.stringify(got);
+}
+
+/* Each test is handed a generator seeded from this, so the suite rolls the
+   same dice every run. A failure is then a failure in the table rather
+   than a bad afternoon, and the sampling tolerances mean what they say.
+   Change the number to shake the tree. */
+var TEST_SEED = 20260915;
+
+var TESTS = [
+{ name:"THE SCREEN IS LIGHT, DARK OR GREEN, AND EVERY COLOR FOLLOWS IT", run:function(rng){
+    var was = theme, root = document.documentElement;
+    try {
+      var looks = {};
+      for(var i=0;i<THEMES.length;i++){
+        setTheme(THEMES[i], false);
+        var cs = getComputedStyle(root), bs = getComputedStyle(document.getElementById("screen"));
+        var fg = cs.getPropertyValue("--fg").trim(), bg = cs.getPropertyValue("--bg").trim();
+        if(!fg || !bg || fg === bg) return THEMES[i] + " HAS NO FOREGROUND AGAINST ITS SCREEN";
+        looks[THEMES[i]] = fg + "/" + bg + "/" + bs.backgroundColor;
+        if(document.getElementById("themeKey").textContent.indexOf(THEMES[i]) === -1) return "THE KEY DOES NOT SAY " + THEMES[i];
+      }
+      if(looks.DARK === looks.LIGHT || looks.DARK === looks.GREEN || looks.LIGHT === looks.GREEN) return "TWO SCREENS LOOK ALIKE";
+      /* no color is written into the style except as a theme's own */
+      var css = Array.prototype.map.call(document.querySelectorAll("style"), function(x){ return x.textContent; }).join("\n")
+                  .replace(/:root(\[data-theme="[a-z]+"\])?\{[^}]*\}/g, "").replace(/:root\[data-theme="green"\] body\{[^}]*\}/, "");
+      var stray = css.match(/#[0-9a-fA-F]{3,6}\b|rgba?\(\s*\d/);
+      if(stray) return "A COLOR IS WRITTEN OUTSIDE THE THEMES: " + stray[0];
+      var sc = COMMANDS.filter(function(c){ return c.name === "SCREEN"; })[0];
+      if(!sc) return "THERE IS NO SCREEN COMMAND";
+      if(!sc.alias || sc.alias.indexOf("screen") === -1 || !sc.match("screen green") || sc.match("screen green").t !== "GREEN") return "SCREEN DOES NOT READ A THEME";
+      return null;
+    } finally { setTheme(was, false); }
+  }},
+
+
+{ name:"EVERY KIND IS FURNISHED", run:function(rng){
+    for(var i=0;i<KINDS.length;i++){
+      var k = KINDS[i];
+      if(!k.name) return "A KIND HAS NO NAME";
+      if(k.w <= 0) return k.name + " HAS NO WEIGHT";
+      if(!((k.solo||[]).length + (k.few||[]).length + (k.many||[]).length)){
+        return k.name + " HAS NO SUBJECTS IN ANY SCALE";
+      }
+      if(!k.states.length) return k.name + " HAS NO STATES";
+      if(!k.rollFor) return k.name + " DOES NOT SAY WHAT ITS DIE IS FOR";
+    }
+    return null;
+  }},
+
+{ name:"SUBJECTS NAME, STATES DESCRIBE", run:function(rng){
+    /* A subject that carries its own condition will sooner or later be
+       paired with a state that denies it -- dead wood in flower, a
+       tended grave abandoned for years. Subjects say what a thing is;
+       states say how it is. These words belong on the state side. */
+    var CONDITIONS = ["ABANDONED","WOUNDED","INJURED","FRESH","STILL WARM",
+                      "RECENTLY","TENDED","CLAIMED","PICKED OVER","INTACT",
+                      "WITHERED","FRUITING","FLOWERING","DEAD WOOD","IN A HURRY",
+                      "CLEARLY LOST","UNAWARE","WATCHING YOU"];
+    for(var i=0;i<KINDS.length;i++){
+      var k = KINDS[i];
+      var subjects = (k.solo||[]).concat(k.few||[], k.many||[]);
+      for(var j=0;j<subjects.length;j++){
+        // the table keeps whatever case was typed, so read it either way
+        var loud = shout(subjectText(subjects[j]));
+        for(var c=0;c<CONDITIONS.length;c++){
+          if(loud.indexOf(CONDITIONS[c]) !== -1){
+            return k.name + ' CARRIES A CONDITION IN A SUBJECT: "' + subjects[j] +
+                   '" CONTAINS "' + CONDITIONS[c] + '"';
+          }
+        }
+      }
+    }
+    // and placement must not claim awareness either: the state owns that
+    var places = NEARNESS.concat(WHEREABOUTS);
+    for(var p=0;p<places.length;p++){
+      if(/UNAWARE|WATCHING|ASLEEP/i.test(places[p])){
+        return 'PLACEMENT CLAIMS AWARENESS: "' + places[p] + '"';
+      }
+    }
+    return null;
+  }},
+
+{ name:"A LONE THING IS NEVER IN THE PLURAL POOLS", run:function(rng){
+    /* The pools decide what the die means, so a single figure sitting in
+       "a few" makes a d8 read as two of something that is one thing.
+       Collective nouns count as plural -- a family is several people
+       however the grammar treats it. */
+    var COLLECTIVE = ["PAIR","HANDFUL","PACK","SWARM","HERD","CARAVAN","PARTY",
+                      "PATROL","FAMILY","BAND","CREW","STAND","FIELD","SETTLEMENT",
+                      "SCATTER","GROWTH","ROW OF","DOZEN","WHOLE","THICKET","COPSE","CLUSTER",
+                      "COLONY"];
+    for(var i=0;i<KINDS.length;i++){
+      var k = KINDS[i];
+      var plural = (k.few||[]).concat(k.many||[]);
+      for(var j=0;j<plural.length;j++){
+        var text = shout(subjectText(plural[j]));    // case is the reader's business
+        if(!/^(A|AN) [A-Z]/.test(text)) continue;    // starts plural already
+        if(/ AND /.test(text)) continue;             // names a second thing
+        var collective = COLLECTIVE.some(function(word){
+          return text.indexOf(word) !== -1;
+        });
+        if(!collective){
+          return k.name + ' HAS A SINGULAR SUBJECT IN A PLURAL POOL: "' + text + '"';
+        }
+      }
+    }
+    return null;
+  }},
+
+{ name:"ONLY COUNTABLE KINDS ARE ASKED HOW MANY", run:function(rng){
+    // the wording has to fit the thing: a hazard has no number, so no
+    // question it can be put to may ask for one
+    for(var i=0;i<KINDS.length;i++){
+      var k = KINDS[i];
+      if(k.counts) continue;
+      if(/HOW MANY/i.test(k.rollFor)){
+        return k.name + " DOES NOT COME IN NUMBERS BUT ITS DIE ASKS: " + k.rollFor;
+      }
+    }
+    for(var j=0;j<4000;j++){
+      var e = rollEncounter(KINDS, TERRAINS[j % TERRAINS.length], j, rng);
+      if(!e.kind.counts){
+        if(/HOW MANY/i.test(e.question)) return "A ROLL ASKED: " + oneLine(e);
+        if(e.sayOne) return "AN UNCOUNTABLE ROLL SAID JUST THE ONE: " + oneLine(e);
+      }
+    }
+    return null;
+  }},
+
+{ name:"A SOLITARY SUBJECT IS ASKED NOTHING", run:function(rng){
+    for(var i=0;i<4000;i++){
+      var e = rollEncounter(KINDS, TERRAINS[i % TERRAINS.length], i, rng);
+      if(!e.solitary) continue;
+      if(e.kind.solo.indexOf(e.subjectRaw) === -1){
+        return "A SOLITARY ROLL CAME FROM THE WRONG POOL: " + e.subject;
+      }
+      // the Danger Die already says how dangerous a lone thing is
+      if(e.question !== null){
+        return "A SOLITARY " + e.kind.name + " WAS ASKED: " + e.question;
+      }
+      // the roll's own account of itself, not the sentence written from it
+      if(e.kind.counts && !e.sayOne){
+        return "A LONE COUNTABLE ROLL WAS NOT MARKED AS JUST THE ONE: " + oneLine(e);
+      }
+    }
+    return null;
+  }},
+
+{ name:"BIG DICE FAVOR BIGGER GROUPS", run:function(rng){
+    var creature = KINDS.filter(function(k){ return k.id === "creature"; })[0];
+    if(!creature) return "THE DEFAULT TABLE IS NOT LOADED";
+    var top = TIERS.length - 1;
+    var lesserSolo = 0, direSolo = 0, n = 2000;
+    for(var i=0;i<n;i++){
+      if(subjectFor(creature, 0, rng).pool === "solo") lesserSolo++;
+      if(subjectFor(creature, top, rng).pool === "solo") direSolo++;
+    }
+    if(lesserSolo <= direSolo){
+      return "A " + tierId(TIERS[0]) + " WAS NO MORE SOLITARY THAN A " +
+             tierId(TIERS[top]) + " (" + lesserSolo + " vs " + direSolo + ")";
+    }
+    return null;
+  }},
+
+{ name:"THE ODDS MATCH THE TABLE", run:function(rng){
+    var rolls = 20000, seen = {}, total = totalWeight(KINDS, null);
+    KINDS.forEach(function(k){ seen[k.name] = 0; });
+    for(var i=0;i<rolls;i++) seen[rollKind(KINDS, null, rng).name]++;
+    for(var j=0;j<KINDS.length;j++){
+      var k = KINDS[j];
+      var want = k.w / total, got = seen[k.name] / rolls;
+      if(Math.abs(got - want) > 0.02){
+        return k.name + " CAME UP " + (100*got).toFixed(1) + "%, EXPECTED " + (100*want).toFixed(1) + "%";
+      }
+    }
+    return null;
+  }},
+
+{ name:"THE WRITTEN LINE SAYS WHAT THE ROLL DECIDED", run:function(rng){
+    /* The one place that tests oneLine's prose, because it is the only
+       place that is about the prose. The rolling tests above read the
+       encounter instead -- they used to string-match this sentence for
+       "JUST THE ONE", which made a change of wording look like a change
+       of behavior. */
+    for(var i=0;i<2000;i++){
+      var e = rollEncounter(KINDS, TERRAINS[i % TERRAINS.length], i, rng);
+      var line = oneLine(e);
+
+      if(/undefined|null/.test(line)) return "A ROLL READ: " + line;
+      if(line.length < 20) return "A ROLL WAS TOO SHORT: " + line;
+
+      // everything the roll settled should be in the sentence it produces
+      var must = [e.terrain.name, e.kind.name, e.tier.name, "DANGER " + e.die,
+                  e.subject, e.state, e.where];
+      if(e.question) must.push(e.question, "ROLL " + sizeRoll(e) + " ONCE");
+      if(e.threat) must.push(SUCCESSES + " SUCCESSES");
+      else if(line.indexOf("SUCCESSES") !== -1) return "A ROLL THAT IS NO THREAT ASKED FOR SUCCESSES: " + line;
+      if(line.indexOf("{") !== -1) return "A PLACE TAG REACHED THE PAGE: " + line;
+      // and a lone subject gets no roll to make beyond the Danger Die
+      if(!e.question && / ONCE FOR /.test(line)) return "A LONE ROLL WAS STILL ASKED SOMETHING: " + line;
+      for(var j=0;j<must.length;j++){
+        if(line.indexOf(must[j]) === -1){
+          return "THE LINE LEAVES OUT \"" + must[j] + "\": " + line;
+        }
+      }
+      // and it should say "just the one" when, and only when, it is one
+      if(e.sayOne !== (line.indexOf("JUST THE ONE") !== -1)){
+        return (e.sayOne ? "A LONE ROLL DID NOT SAY SO: " : "A ROLL SAID JUST THE ONE WRONGLY: ") + line;
+      }
+    }
+    return null;
+  }},
+
+{ name:"FIXED THINGS DO NOT APPROACH", run:function(rng){
+    for(var i=0;i<800;i++){
+      var e = rollEncounter(KINDS, TERRAINS[0], i, rng);
+      var list = e.kind.fixed ? WHEREABOUTS : NEARNESS;
+      if(list.indexOf(e.where) === -1){
+        return e.kind.name + " WAS PLACED WITH THE WRONG LIST: " + e.where;
+      }
+    }
+    return null;
+  }},
+
+{ name:"THE TABLE ROUND TRIPS THROUGH A FILE", run:function(rng){
+    var records = KINDS.map(kindToRecord);
+    var ids = KINDS.map(function(k){ return k.id; });
+    var back = parseKinds(serializeKinds(records, ids));
+    if(back.errs.length) return "ERRORS ON A CLEAN FILE: " + back.errs[0];
+    return eq(JSON.stringify(back.rows), JSON.stringify(records), "THE TABLE AFTER A ROUND TRIP")
+        || eq(back.ids.join(","), ids.join(","), "THE IDS AFTER A ROUND TRIP");
+  }},
+
+{ name:"LIST ENTRIES KEEP THEIR PUNCTUATION AND SPACES", run:function(rng){
+    var src = {
+      name:"ODDITY", w:1,
+      rollFor:"HOW MANY",
+      solo:["A THING, COMMA'D","  LEADING SPACE","[BRACKETED]"],
+      few:["TWO | THREE"], many:["MANY -- MANY"],
+      states:["ONE | TWO","THREE -- FOUR"]
+    };
+    TIERS.forEach(function(t){ src[tierId(t)] = 1; });
+    var rec = makeRecord(src);
+    var back = parseKinds(serializeKinds([rec], ["oddity"]));
+    return eq(JSON.stringify(back.rows[0].solo), JSON.stringify(rec.solo), "SOLITARY")
+        || eq(JSON.stringify(back.rows[0].few), JSON.stringify(rec.few), "A FEW")
+        || eq(JSON.stringify(back.rows[0].many), JSON.stringify(rec.many), "MANY")
+        || eq(JSON.stringify(back.rows[0].states), JSON.stringify(rec.states), "STATES")
+        || eq(back.rows[0].rollFor, rec.rollFor, "THE QUESTION");
+  }},
+
+{ name:"A TABLE FROM 0.9.0 STILL LOADS", run:function(rng){
+    var old = ["KIND","  ID      creature","  NAME    A CREATURE","  WEIGHT  5",
+               "  D4      7","  D6      7","  D8      1","  FIXED   NO","  COUNTS  YES",
+               "  ROLL    HOW MANY","  SOLOROLL  HOW DANGEROUS IT IS",
+               "  SOLO    [A LONE BEAST]","  STATE   [FEEDING]"].join("\n");
+    var back = parseKinds(old);
+    if(back.errs.length) return "AN OLD FILE GAVE AN ERROR: " + back.errs[0];
+    return eq(back.rows.length, 1, "KINDS READ FROM AN OLD FILE")
+        || eq(back.rows[0].rollFor, "HOW MANY", "THE QUESTION FROM AN OLD FILE")
+        || eq(back.rows[0].threat, true, "A KIND FROM BEFORE THE THREAT FLAG");
+  }},
+
+{ name:"A LEAN WRITTEN FOR CAVE LANDS UNDERGROUND", run:function(rng){
+    var old = ["KIND","  NAME    A BAT","  WEIGHT  1","  D6      1","  ROLL    HOW MANY",
+               "  SOLO    [A BAT]","  STATE   [ASLEEP]","  LEAN    [CAVE 2]"].join("\n");
+    var back = parseKinds(old);
+    if(back.errs.length) return "AN OLD FILE GAVE AN ERROR: " + back.errs[0];
+    return eq(back.rows[0].leans.UNDERGROUND, 2, "THE OLD CAVE LEAN")
+        || eq(back.rows[0].leans.CAVE, undefined, "A LEFTOVER CAVE LEAN");
+  }},
+
+{ name:"SUBJECTS STAY WHERE THEY BELONG", run:function(rng){
+    // every tag names a place the table knows
+    for(var i=0;i<KINDS.length;i++){
+      var all = (KINDS[i].solo||[]).concat(KINDS[i].few||[], KINDS[i].many||[]);
+      for(var j=0;j<all.length;j++){
+        var tag = subjectTag(all[j]);
+        if(!tag) continue;
+        if(!tag.places.length) return "AN EMPTY PLACE TAG: " + all[j];
+        for(var t=0;t<tag.places.length;t++){
+          if(PROFILE_KEYS.indexOf(tag.places[t]) === -1) return "A TAG NAMES NO PLACE: " + all[j];
+        }
+      }
+    }
+    // and a roll never brings one somewhere it does not belong
+    var places = makeTerrains(DEFAULT_TERRAIN_NAMES);
+    for(var n=0;n<6000;n++){
+      var here = places[n % places.length];
+      var e = rollEncounter(KINDS, here, n, rng);
+      if(!subjectFits(e.subjectRaw, here.profile)){
+        return e.subject + " TURNED UP IN " + here.name;
+      }
+    }
+    // the tag syntax both ways round
+    return eq(subjectFits("A HERD {NOT UNDERGROUND}", "UNDERGROUND"), false, "A NOT-TAG KEEPS IT OUT")
+        || eq(subjectFits("A HERD {NOT UNDERGROUND}", "GRASS"), true, "A NOT-TAG LETS IT IN ELSEWHERE")
+        || eq(subjectFits("A BAT {UNDERGROUND}", "FOREST"), false, "A TAG KEEPS IT HOME")
+        || eq(subjectFits("A BAT {UNDERGROUND}", null), false, "A TAG IN UNKNOWN COUNTRY")
+        || eq(subjectFits("A BAT", null), true, "NO TAG GOES ANYWHERE")
+        || eq(subjectText("A BAT {UNDERGROUND}"), "A BAT", "THE TAG IS CUT FROM THE TEXT")
+        || eq(!!faultIn([makeRecord({ name:"X", w:1, solo:["A BAT {UNDERGRUOND}"], states:["S"] })]),
+              true, "A MISSPELT PLACE IS REFUSED");
+  }},
+
+{ name:"A GROUP IS SIZED ON A d6, A CROWD ON d6 x 2", run:function(rng){
+    var crowds = 0;
+    for(var n=0;n<6000;n++){
+      var e = rollEncounter(KINDS, TERRAINS[n % TERRAINS.length], n, rng);
+      if(!e.question) continue;
+      var line = oneLine(e);
+      var want = e.crowd ? "ROLL d6 \u00d7 2 ONCE FOR" : "ROLL d6 ONCE FOR";
+      if(line.indexOf(want) === -1) return "A GROUP WAS SIZED WRONGLY: " + line;
+      if(e.crowd){
+        crowds++;
+        if(e.kind.many.indexOf(e.subjectRaw) === -1) return "A CROWD THAT IS NOT FROM MANY: " + line;
+        if(!e.kind.counts) return "A CROWD OF SOMETHING UNCOUNTABLE: " + line;
+      }
+    }
+    if(!crowds) return "NO CROWD CAME UP IN 6000 ROLLS";
+    return eq(SIZE_DIE, 6, "THE SIZE DIE") || eq(MANY_TIMES, 2, "THE CROWD MULTIPLIER");
+  }},
+
+{ name:"AN ENCOUNTER FILE IS NOT MISTAKEN FOR A MAP", run:function(rng){
+    var table = serializeKinds(KINDS.map(kindToRecord), null);
+    var hex = ["TERRAIN","  NAME   FOREST","  SHARE  5"].join("\n");
+    return eq(looksLikeKinds(table), true, "A TABLE RECOGNIZED")
+        || eq(looksLikeKinds(hex), false, "A HEXREALM CONFIG SNIFFED AS A TABLE");
+  }},
+
+{ name:"EVERY KIND CARRIES A DIE", run:function(rng){
+    for(var i=0;i<KINDS.length;i++){
+      var k = KINDS[i];
+      if(!k.tiers || k.tiers.length !== TIERS.length) return k.name + " HAS NO TIER SPREAD";
+      if(!k.rollFor) return k.name + " DOES NOT SAY WHAT ITS DIE IS FOR";
+      var any = k.tiers.some(function(w){ return w > 0; });
+      if(!any) return k.name + " CANNOT ROLL ANY TIER";
+    }
+    return null;
+  }},
+
+{ name:"THE DIE IS ALWAYS ONE THE TABLE KNOWS", run:function(rng){
+    /* Every die a roll produces must be one the table declares. The
+       reverse only holds for dice some kind actually gives weight to: a
+       tier the whole table has benched at zero is declared but not
+       reachable, and demanding it turn up would be demanding a bug. */
+    var allowed = {}, reachable = {}, seen = {};
+    TIERS.forEach(function(t, i){
+      allowed[tierId(t)] = 1;
+      if(KINDS.some(function(k){ return k.tiers[i] > 0; })) reachable[tierId(t)] = 1;
+    });
+    for(var i=0;i<3000;i++){
+      var e = rollEncounter(KINDS, TERRAINS[i % TERRAINS.length], i, rng);
+      if(!allowed[e.die]) return "A ROLL PRODUCED " + e.die;
+      seen[e.die] = 1;
+      // whether the line mentions it is the written line's test, not this one
+    }
+    for(var d in reachable){ if(!seen[d]) return d + " NEVER CAME UP IN 3000 ROLLS"; }
+    return null;
+  }},
+
+{ name:"DANGEROUS GROUND ROLLS BIGGER DICE", run:function(rng){
+    function meanDie(terrainName){
+      var t = TERRAINS.filter(function(x){ return x.name === terrainName; })[0];
+      if(!t) return null;
+      var sum = 0, n = 4000;
+      for(var i=0;i<n;i++) sum += rollTier(KINDS[0], t, rng).die;
+      return sum / n;
+    }
+    var town = meanDie("TOWN"), mountains = meanDie("MOUNTAINS");
+    if(town === null || mountains === null) return "THE DEFAULT TERRAIN IS NOT LOADED";
+    if(!(mountains > town + 0.5)){
+      return "MOUNTAINS AVERAGED d" + mountains.toFixed(2) +
+             " AND A TOWN d" + town.toFixed(2) + ": TOO CLOSE TO TELL APART";
+    }
+    return null;
+  }},
+
+{ name:"TERRAIN BENDS THE ODDS", run:function(rng){
+    var town = TERRAINS.filter(function(t){ return t.name === "TOWN"; })[0];
+    var wild = TERRAINS.filter(function(t){ return t.name === "WILDERNESS"; })[0];
+    if(!town || !wild) return "THE DEFAULT TERRAIN IS NOT LOADED";
+
+    function share(terrain, kindName){
+      var o = oddsIn(KINDS, terrain);
+      for(var i=0;i<o.length;i++) if(o[i].kind.name === kindName) return o[i].share;
+      return 0;
+    }
+    if(!(share(town,"A TRAVELER") > share(wild,"A TRAVELER") * 2)){
+      return "A TOWN IS NOT MARKEDLY BUSIER THAN THE WILDS";
+    }
+    if(!(share(wild,"A CREATURE") > share(town,"A CREATURE") * 2)){
+      return "THE WILDS ARE NOT MARKEDLY BEASTLIER THAN A TOWN";
+    }
+    // and the shape of the table still shows through: nothing is
+    // impossible unless somebody has deliberately leaned it to zero
+    for(var t=0;t<TERRAINS.length;t++){
+      var o = oddsIn(KINDS, TERRAINS[t]);
+      for(var i=0;i<o.length;i++){
+        if(o[i].share > 0) continue;
+        if(leanOf(o[i].kind, TERRAINS[t]) === 0) continue;   // said so on purpose
+        return o[i].kind.name + " CANNOT HAPPEN IN " + TERRAINS[t].name;
+      }
+    }
+    return null;
+  }},
+
+{ name:"A LEAN DOES NOT DEPEND ON THE KIND'S ID", run:function(rng){
+    /* This is the whole point of moving the lean onto the kind. The old
+       table kept the multipliers on the terrain, keyed by kind id, so a
+       kind that arrived from a file with a different id lost every lean
+       it had without a word about it. */
+    var town = TERRAINS.filter(function(t){ return t.name === "TOWN"; })[0];
+    if(!town) return "THE DEFAULT TERRAIN IS NOT LOADED";
+    var traveler = KINDS.filter(function(k){ return k.id === "traveler"; })[0];
+    if(!traveler) return "THE DEFAULT TABLE IS NOT LOADED";
+
+    // a copy under another name and another id, rather than a mutation
+    var renamed = recordToKind(kindToRecord(traveler), "somebody-elses-id");
+    renamed.name = "A WANDERER";
+
+    var before = weightOf(traveler, town);
+    var after  = weightOf(renamed, town);
+
+    return eq(after, before, "THE TOWN'S LEAN AFTER A RENAME AND A NEW ID")
+        || (before > traveler.w ? null : "A TOWN DOES NOT LEAN TOWARDS TRAVELERS AT ALL");
+  }},
+
+{ name:"TERRAIN LEANS SURVIVE A FILE ROUND TRIP", run:function(rng){
+    var records = KINDS.map(kindToRecord);
+    var back = parseKinds(serializeKinds(records, KINDS.map(function(k){ return k.id; })));
+    if(back.errs.length) return "ERRORS ON A CLEAN FILE: " + back.errs[0];
+    for(var i=0;i<records.length;i++){
+      var bad = eq(JSON.stringify(back.rows[i].leans),
+                   JSON.stringify(records[i].leans),
+                   "THE LEANS ON " + records[i].name);
+      if(bad) return bad;
+    }
+    // and a lean read back off a file still bends a real roll
+    var kinds = back.rows.map(function(r,i){ return recordToKind(r, "read" + i); });
+    var town = TERRAINS.filter(function(t){ return t.name === "TOWN"; })[0];
+    var trav = kinds.filter(function(k){ return /TRAVELER/.test(k.name); })[0];
+    if(!town || !trav) return "THE DEFAULTS ARE NOT LOADED";
+    if(!(weightOf(trav, town) > trav.w)){
+      return "A TRAVELER READ BACK FROM A FILE LOST ITS TOWN LEAN";
+    }
+    return null;
+  }},
+
+{ name:"A KIND WITH NO LEAN ROLLS EVEN EVERYWHERE", run:function(rng){
+    var fresh = recordToKind(blankRecord(), "brandnew");
+    for(var i=0;i<TERRAINS.length;i++){
+      var got = weightOf(fresh, TERRAINS[i]);
+      if(got !== fresh.w){
+        return "A NEW KIND WAS LEANED IN " + TERRAINS[i].name + ": " + got + " NOT " + fresh.w;
+      }
+    }
+    return eq(leanOf(fresh, null), 1, "A LEAN WITH NO TERRAIN AT ALL");
+  }},
+
+{ name:"EVERY DEFAULT LEAN NAMES A PLACE THAT EXISTS", run:function(rng){
+    for(var i=0;i<DEFAULT_KINDS.length;i++){
+      var k = DEFAULT_KINDS[i], places = Object.keys(k.leans || {});
+      for(var j=0;j<places.length;j++){
+        if(PROFILE_KEYS.indexOf(places[j]) === -1){
+          return k.name + " LEANS ON " + places[j] + ", WHICH IS NOT A PLACE";
+        }
+      }
+    }
+    /* Every default terrain should land on a profile of its own. Two of
+       them sharing one would mean a lean could not tell them apart -- and
+       would usually mean a keyword in the wrong profile.
+       (Not every profile needs a default terrain: RUIN is there for maps
+       that name a barrow, and reaches nothing in the defaults.) */
+    var seen = {};
+    for(var n=0;n<DEFAULT_TERRAIN_NAMES.length;n++){
+      var key = profileFor(DEFAULT_TERRAIN_NAMES[n]).key;
+      if(!key) return DEFAULT_TERRAIN_NAMES[n] + " MATCHES NO PLACE AT ALL";
+      if(seen[key]) return seen[key] + " AND " + DEFAULT_TERRAIN_NAMES[n] +
+                           " BOTH LAND ON " + key;
+      seen[key] = DEFAULT_TERRAIN_NAMES[n];
+    }
+    return null;
+  }},
+
+{ name:"THE UNDERGROUND IS A PLACE OF ITS OWN", run:function(rng){
+    /* UNDERGROUND is the one default place a HEXREALM map does not deal out, so
+       the names that have to reach it are the ones a map invents for
+       itself: a mine, a tunnel, a catacomb. The old stones keep first
+       claim -- a barrow is a ruin you can walk into, not a cave. */
+    var below = ["CAVE","CAVERNS","THE MINE","DEEP TUNNEL","UNDERGROUND",
+                 "CATACOMBS","GROTTO","OLD DELVE"];
+    for(var i=0;i<below.length;i++){
+      if(profileFor(below[i]).key !== "UNDERGROUND") return below[i] + " DOES NOT LEAD UNDERGROUND";
+    }
+    var bad = eq(profileFor("BARROW").key, "RUIN", "A BARROW IS STILL A RUIN")
+           || eq(profileFor("CRYPT").key,  "RUIN", "A CRYPT IS STILL A RUIN");
+    if(bad) return bad;
+
+    /* Built, not installed: the GM's terrain list is left alone. */
+    var places = makeTerrains(DEFAULT_TERRAIN_NAMES);
+    var down = places.filter(function(t){ return t.profile === "UNDERGROUND"; })[0];
+    if(!down) return "NOTHING IN THE DEFAULT TERRAIN GOES UNDERGROUND";
+
+    /* Every kind should have something to say about it. A place the table
+       has no opinion on is a place that plays like open country. */
+    for(var j=0;j<DEFAULT_KINDS.length;j++){
+      if(DEFAULT_KINDS[j].leans.UNDERGROUND === undefined){
+        return DEFAULT_KINDS[j].name + " HAS NOTHING TO SAY ABOUT THE UNDERGROUND";
+      }
+    }
+
+    /* Nobody is down there by accident, so a traveler should be rarer
+       underground than anywhere above it. */
+    var trav = DEFAULT_KINDS.filter(function(k){ return k.id === "traveler"; })[0];
+    var deep = weightOf(trav, down);
+    for(var m=0;m<places.length;m++){
+      if(places[m] === down) continue;
+      if(weightOf(trav, places[m]) <= deep){
+        return "A TRAVELER IS NO RARER UNDERGROUND THAN IN " + places[m].name;
+      }
+    }
+    return null;
+  }},
+
+{ name:"A CAMP IS A PLACE OF ITS OWN", run:function(rng){
+    /* Names a map or a GM would give a camp must reach it, and nothing
+       already spoken for may be taken from another place. */
+    var camps = ["CAMP","BASE CAMP","OLD ENCAMPMENT","BIVOUAC","THE HALT","HEARTH"];
+    for(var i=0;i<camps.length;i++){
+      if(profileFor(camps[i]).key !== "CAMP") return camps[i] + " DOES NOT LEAD TO A CAMP";
+    }
+    var kept = { "FOREST":"FOREST", "TOWN":"TOWN", "UNDERGROUND":"UNDERGROUND", "RUIN":"RUIN" };
+    for(var n in kept){
+      if(profileFor(n).key !== kept[n]) return n + " NO LONGER LANDS ON " + kept[n];
+    }
+    var places = makeTerrains(DEFAULT_TERRAIN_NAMES);
+    var camp = places.filter(function(t){ return t.profile === "CAMP"; })[0];
+    if(!camp) return "NOTHING IN THE DEFAULT TERRAIN IS A CAMP";
+    if(!(camp.danger < 1)) return "A CAMP IS WATCHED GROUND AND SHOULD RUN COOLER THAN OPEN COUNTRY";
+    /* Every kind has something camp-only to offer, and an opinion on it. */
+    for(var j=0;j<DEFAULT_KINDS.length;j++){
+      var k = DEFAULT_KINDS[j];
+      if(k.leans.CAMP === undefined) return k.name + " HAS NOTHING TO SAY ABOUT A CAMP";
+      var mine = k.solo.concat(k.few, k.many).filter(function(l){
+        var t = subjectTag(l);
+        return t && !t.not && t.places.indexOf("CAMP") !== -1;
+      });
+      if(!mine.length) return k.name + " HAS NO SUBJECT OF ITS OWN FOR A CAMP";
+    }
+    /* Company is likelier than wildlife at a fire. */
+    var cr = DEFAULT_KINDS.filter(function(k){ return k.id === "creature"; })[0];
+    var tr = DEFAULT_KINDS.filter(function(k){ return k.id === "traveler"; })[0];
+    if(!(weightOf(tr, camp) > weightOf(cr, camp))) return "A TRAVELER IS NO LIKELIER THAN A CREATURE AT A CAMP";
+    return null;
+  }},
+
+{ name:"THE BIASED ODDS ARE THE ODDS ROLLED", run:function(rng){
+    var here = TERRAINS[0], rolls = 20000, seen = {};
+    KINDS.forEach(function(k){ seen[k.name] = 0; });
+    for(var i=0;i<rolls;i++) seen[rollKind(KINDS, here, rng).name]++;
+    var want = oddsIn(KINDS, here);
+    for(var j=0;j<want.length;j++){
+      var got = seen[want[j].kind.name] / rolls;
+      if(Math.abs(got - want[j].share) > 0.02){
+        return want[j].kind.name + " IN " + here.name + " CAME UP " +
+               (100*got).toFixed(1) + "%, THE TABLE SAYS " + (100*want[j].share).toFixed(1) + "%";
+      }
+    }
+    return null;
+  }},
+
+{ name:"HEXREALM FILES ARE READ, PLAIN OR COMMENTED", run:function(rng){
+    var config = ["TERRAIN","  NAME   OLDWOOD","  SHARE  5","  TOP    [x]",
+                  "TERRAIN","  NAME   SWAMPLAND","  SHARE  2"].join("\n");
+    var saved  = ["# === HEXREALM SAVE DATA ===","# TERRAIN","#   NAME   OLDWOOD",
+                  "#   SHARE  5","# CELLS 0,0=0"].join("\n");
+    var a = parseTerrainNames(config), b = parseTerrainNames(saved);
+    return eq(a.join(","), "OLDWOOD,SWAMPLAND", "NAMES FROM A CONFIG")
+        || eq(b.join(","), "OLDWOOD", "NAMES FROM A SAVED MAP");
+  }},
+
+{ name:"UNFAMILIAR TERRAIN STILL WORKS", run:function(rng){
+    // built, not installed: the GM's terrain list is left alone
+    var made = makeTerrains(["OLDWOOD","SWAMPLAND","ZEPHYR FLATS"]);
+    var wood = made[0], marsh = made[1], odd = made[2];
+    var bad = eq(wood.place, "AMONG THE TREES", "OLDWOOD MATCHED BY KEYWORD")
+           || eq(wood.profile, "FOREST", "OLDWOOD LANDS ON THE FOREST LEAN")
+           || eq(marsh.place, "AT THE WATER'S EDGE", "SWAMPLAND MATCHED BY KEYWORD")
+           || eq(odd.known, false, "AN UNKNOWN NAME IS FLAGGED")
+           || eq(odd.profile, null, "AN UNKNOWN NAME LEANS ON NOTHING")
+           || eq(odd.place, "IN THE ZEPHYR FLATS", "AN UNKNOWN NAME STILL READS");
+    if(bad) return bad;
+
+    var line = oneLine(rollEncounter(KINDS, odd, 1, rng));
+    if(/undefined/.test(line)) return "A ROLL IN UNKNOWN TERRAIN READ: " + line;
+    // unknown country leans nothing, so the base ratio should come back
+    var creature = KINDS[0];
+    return eq(weightOf(creature, odd), creature.w, "THE WEIGHT IN UNKNOWN COUNTRY");
+  }},
+
+{ name:"EVERY TERRAIN HAS A KEY AND A PHRASE", run:function(rng){
+    var keys = document.querySelectorAll("#terrainKeys .key");
+    if(keys.length !== TERRAINS.length){
+      return "THERE ARE " + keys.length + " KEYS FOR " + TERRAINS.length + " TERRAINS";
+    }
+    for(var i=0;i<TERRAINS.length;i++){
+      if(!TERRAINS[i].place) return TERRAINS[i].name + " HAS NO PLACE PHRASE";
+      if(!terrainByName(TERRAINS[i].name)) return TERRAINS[i].name + " CANNOT BE TYPED";
+    }
+    return null;
+  }},
+
+{ name:"A RANDOM ENCOUNTER IS FILLER, NOT THE MAIN ATTRACTION", run:function(rng){
+    /* The point of the table. What the dice hand out on the road should
+       be ordinary: the country going about its business between the
+       things that matter. A horde, or something with no business being
+       here, is the story's to place, so the table does not reach that
+       far -- it stops at d8 and sits on d6.
+
+       The ordinary die is the one the table is named for, so it should
+       be the answer most often. The smallest follows close behind: a
+       thin day is common, but it is not the house style. The biggest is
+       a surprise, about one roll in ten.
+
+       This is a statement about what the tool is for, so it is checked
+       rather than left to whoever next edits a tier spread. */
+    var rolls = 18000, die = {}, pool = { solo:0, few:0, many:0 }, here = {};
+    for(var i=0;i<rolls;i++){
+      var where = TERRAINS[i % TERRAINS.length];
+      var e = rollEncounter(KINDS, where, i, rng);
+      die[e.die] = (die[e.die] || 0) + 1;
+      here[where.name] = here[where.name] || { n:0, top:0 };
+      here[where.name].n++;
+      if(e.die === tierId(TIERS[TIERS.length-1])) here[where.name].top++;
+      /* the card's subject has its place tag cut off, so the list is read the same way */
+      pool[e.solitary ? "solo" : (e.kind.many.map(subjectText).indexOf(e.subject) !== -1 ? "many" : "few")]++;
+    }
+    var share = function(d){ return (die[d] || 0) / rolls; };
+
+    var usual = share(tierId(ORDINARY_TIER));
+    var least = share(tierId(TIERS[0]));
+
+    // the ordinary die is the answer most often
+    if(!(usual > least)){
+      return tierId(ORDINARY_TIER) + " CAME UP " + (100*usual).toFixed(1) +
+             "%, BEHIND " + tierId(TIERS[0]) + " AT " + (100*least).toFixed(1) + "%";
+    }
+    // the smallest is close behind it, not an also-ran and not the house style
+    if(!(least > 0.35)){
+      return "THE SMALLEST DIE CAME UP ONLY " + (100*least).toFixed(1) + "%";
+    }
+    if(!(usual - least < 0.12)){
+      return tierId(ORDINARY_TIER) + " RUNS AWAY WITH IT: " + (100*usual).toFixed(1) +
+             "% AGAINST " + (100*least).toFixed(1) + "%";
+    }
+    // the biggest is a genuine surprise, about one roll in ten
+    var top = tierId(TIERS[TIERS.length-1]);
+    if(!(share(top) < 0.15)) return "THE BIGGEST DIE CAME UP " + (100*share(top)).toFixed(1) + "%";
+    if(!(share(top) > 0.05)) return "THE BIGGEST DIE ALL BUT VANISHED AT " + (100*share(top)).toFixed(1) + "%";
+    /* And nowhere in particular either. The average can sit at a tenth
+       while the dangerous end of the terrain list quietly rolls a fifth,
+       which is where 0.8.1 was before anyone measured a single place. */
+    var names = Object.keys(here);
+    for(var h=0;h<names.length;h++){
+      var t8 = here[names[h]].top / here[names[h]].n;
+      if(!(t8 < 0.2)){
+        return "THE BIGGEST DIE CAME UP " + (100*t8).toFixed(1) + "% IN " + names[h];
+      }
+    }
+    // and nothing bigger than that exists to be rolled
+    if(TIERS[TIERS.length-1].die > 8){
+      return "THE TABLE STILL REACHES FOR A d" + TIERS[TIERS.length-1].die;
+    }
+
+    /* A lone thing is the commonest outcome, but the larger subjects are
+       still written and should still turn up -- if "many" falls away to
+       nothing, a third of the table's prose is stranded. */
+    var many = pool.many / rolls, solo = pool.solo / rolls;
+    if(!(solo > 0.35)) return "ONLY " + (100*solo).toFixed(1) + "% OF ROLLS WERE A LONE THING";
+    if(!(many > 0.08)) return "THE MANY SUBJECTS ALL BUT VANISHED AT " + (100*many).toFixed(1) + "%";
+    if(!(many < 0.25)) return "THE MANY SUBJECTS CAME UP " + (100*many).toFixed(1) + "%, WHICH IS NOT FILLER";
+    return null;
+  }},
+
+{ name:"THE TABLE KEEPS YOUR CASE, THE SCREEN SHOUTS", run:function(rng){
+    /* Case used to be forced on the way in, so a kind typed in lower case
+       was stored in capitals and the file no longer said what anybody had
+       written. How a thing looks is a matter for the reading of it, so it
+       happens on the way out. A missed shout() turns up here as a lower
+       case letter in a line that should have none. */
+    var lower = { name:"a wandering thing", w:3,
+                  rollFor:"how many",
+                  solo:["a small quiet one"], few:[], many:[],
+                  states:["minding its business"], leans:{} };
+    TIERS.forEach(function(t){ lower[tierId(t)] = t.ordinary ? 1 : 0; });
+
+    var rec = makeRecord(lower);
+    if(rec.name !== "a wandering thing") return "THE TABLE CHANGED THE CASE OF A NAME: " + rec.name;
+    if(rec.rollFor !== "how many")       return "THE TABLE CHANGED THE CASE OF A QUESTION";
+
+    // and a file keeps it as written
+    var back = parseKinds(serializeKinds([rec], ["wanderer"]));
+    if(back.errs.length) return "ERRORS ON A CLEAN FILE: " + back.errs[0];
+    if(back.rows[0].name !== "a wandering thing"){
+      return "A FILE DID NOT KEEP THE CASE: " + back.rows[0].name;
+    }
+
+    // read out, it shouts all the same
+    var quiet = [recordToKind(rec, "wanderer")];
+    function allShouting(kinds, n){
+      for(var i=0;i<n;i++){
+        var line = oneLine(rollEncounter(kinds, TERRAINS[i % TERRAINS.length], i, rng));
+        // the dice keep their small d; everything else on the line shouts
+        if(/[a-z]/.test(line.replace(/\bd\d+\b/g, ""))) return line;
+      }
+      return null;
+    }
+    var slipped = allShouting(quiet, 200) || allShouting(KINDS, 300);
+    if(slipped) return "A LINE CAME OUT IN LOWER CASE: " + slipped;
+    return null;
+  }},
+
+{ name:"IDS ARE SETTLED ONCE, AGAINST THE TABLE BEING BUILT", run:function(rng){
+    function rows(names){
+      return names.map(function(n){
+        var r = blankRecord(); r.name = n; return r;
+      });
+    }
+    // a row that has an id keeps it, so a rename does not break its lean
+    var kept = assignIds(rows(["A WANDERER"]), ["traveler"]);
+    if(kept[0] !== "traveler") return "A RENAMED KIND WAS GIVEN A NEW ID: " + kept[0];
+
+    // a row without one is named after itself
+    if(assignIds(rows(["SOMETHING UNCANNY"]), [null])[0] !== "somethinguncanny"){
+      return "AN ID WAS NOT DERIVED FROM THE NAME";
+    }
+
+    // collisions are numbered, not glued together over and over
+    var three = assignIds(rows(["A BEAST","A BEAST","A BEAST"]), [null,null,null]);
+    if(three.join(",") !== "abeast,abeast2,abeast3"){
+      return "COLLIDING NAMES CAME OUT AS " + three.join(",");
+    }
+    // including collisions between a kept id and a derived one
+    var mixed = assignIds(rows(["A BEAST","A BEAST"]), ["abeast", null]);
+    if(mixed[0] === mixed[1]) return "A KEPT ID AND A DERIVED ONE COLLIDED: " + mixed.join(",");
+
+    // a name with nothing usable in it still gets something
+    var odd = assignIds(rows(["!!!","???"]), [null,null]);
+    if(odd.join(",") !== "kind,kind2") return "AN UNNAMEABLE KIND CAME OUT AS " + odd.join(",");
+
+    /* The old code checked candidates against the live KINDS, so applying
+       an edit that freed a name still treated it as taken. Renaming every
+       kind to the next one's name must not invent ids. */
+    var shuffled = assignIds(
+      rows(KINDS.map(function(k, i){ return KINDS[(i+1) % KINDS.length].name; })),
+      KINDS.map(function(){ return null; }));
+    var seen = {};
+    for(var i=0;i<shuffled.length;i++){
+      if(seen[shuffled[i]]) return "A SHUFFLED TABLE REUSED THE ID " + shuffled[i];
+      if(/\d\d/.test(shuffled[i])) return "AN ID GREW A TAIL OF DIGITS: " + shuffled[i];
+      seen[shuffled[i]] = 1;
+    }
+    return eq(assignIds([], []).length, 0, "IDS FOR AN EMPTY TABLE");
+  }},
+
+{ name:"A TABLE IS CHECKED BEFORE IT IS PLAYED", run:function(rng){
+    var ok = KINDS.map(kindToRecord);
+    if(faultIn(ok)) return "THE LIVE TABLE IS REPORTED FAULTY: " + faultIn(ok);
+    if(!faultIn([])) return "AN EMPTY TABLE WAS ACCEPTED";
+
+    function broken(change){
+      var rs = KINDS.map(kindToRecord);
+      change(rs[0]);
+      return faultIn(rs);
+    }
+    if(!broken(function(r){ r.name = ""; })) return "A NAMELESS KIND WAS ACCEPTED";
+    if(!broken(function(r){ r.solo = []; r.few = []; r.many = []; })){
+      return "A KIND WITH NO SUBJECTS WAS ACCEPTED";
+    }
+    if(!broken(function(r){ r.states = []; })) return "A KIND WITH NO STATES WAS ACCEPTED";
+
+    var benched = KINDS.map(kindToRecord);
+    benched.forEach(function(r){ r.w = 0; });
+    if(!faultIn(benched)) return "A TABLE WITH NOTHING IN IT WAS ACCEPTED";
+    return null;
+  }},
+
+{ name:"THE SAME SEED ROLLS THE SAME ENCOUNTER", run:function(rng){
+    /* The point of chance being an argument. Two rollers given the same
+       seed must agree down to the last word, and rollers given different
+       seeds must not -- a generator that ignores its seed would pass the
+       first half of this on its own. */
+    function runOf(seed, n){
+      var r = makeRng(seed), out = [];
+      for(var i=0;i<n;i++) out.push(oneLine(rollEncounter(KINDS, TERRAINS[i % TERRAINS.length], i, r)));
+      return out.join("\n");
+    }
+    var a = runOf(12345, 40), b = runOf(12345, 40), c = runOf(12346, 40);
+    if(a !== b) return "THE SAME SEED PRODUCED TWO DIFFERENT SESSIONS";
+    if(a === c) return "TWO DIFFERENT SEEDS PRODUCED THE SAME SESSION";
+
+    // and the generator is a generator: not stuck, not out of range
+    var seen = {}, r = makeRng(7);
+    for(var i=0;i<500;i++){
+      var v = r();
+      if(!(v >= 0 && v < 1)) return "THE GENERATOR RETURNED " + v;
+      seen[v.toFixed(6)] = 1;
+    }
+    if(Object.keys(seen).length < 400) return "THE GENERATOR REPEATS ITSELF TOO READILY";
+    return null;
+  }},
+
+{ name:"NOTHING WANTED IS A STRAIGHT DRAW, NOT THE LAST ONE", run:function(rng){
+    /* The bug the three hand-written draws shared. Each ended by returning
+       the last item, which reads like a rounding guard but is the wrong
+       answer when every weight is zero: a table of benched kinds always
+       produced the last kind, and a kind with no scale spread always
+       rolled the biggest die. */
+    var items = ["a","b","c","d"], saw = {};
+    for(var i=0;i<600;i++) saw[weightedPick(items, function(){ return 0; }, rng)] = 1;
+    if(Object.keys(saw).length !== items.length){
+      return "AN UNWEIGHTED DRAW ONLY EVER PRODUCED " + Object.keys(saw).join(", ");
+    }
+
+    // a kind with no scale at all must not always roll the biggest die
+    var flat = recordToKind(kindToRecord(KINDS[0]), "flat");
+    flat.tiers = TIERS.map(function(){ return 0; });
+    var dice = {};
+    for(var j=0;j<600;j++) dice[rollTier(flat, TERRAINS[0], rng).die] = 1;
+    if(Object.keys(dice).length !== TIERS.length){
+      return "A KIND WITH NO SPREAD ROLLED ONLY d" + Object.keys(dice).join(", d");
+    }
+
+    // zero-weight items are never drawn when something else wants it
+    var only = {};
+    for(var k=0;k<400;k++){
+      only[weightedPick(items, function(x){ return x === "c" ? 1 : 0; }, rng)] = 1;
+    }
+    if(Object.keys(only).join() !== "c") return "A ZERO WEIGHT WAS DRAWN ANYWAY: " + Object.keys(only).join(", ");
+
+    // and the weights are honored in proportion
+    var hits = { a:0, b:0 };
+    for(var m=0;m<4000;m++) hits[weightedPick(["a","b"], function(x){ return x === "a" ? 3 : 1; }, rng)]++;
+    var share = hits.a / 4000;
+    if(Math.abs(share - 0.75) > 0.02) return "A 3:1 DRAW CAME UP " + (100*share).toFixed(1) + "% INSTEAD OF 75%";
+
+    return eq(weightedPick([], function(){ return 1; }, rng), null, "A DRAW FROM NOTHING");
+  }},
+
+{ name:"THE TIER TABLE IS THE ONLY PLACE TIERS ARE WRITTEN DOWN", run:function(rng){
+    /* The four used to be re-encoded in nine places -- the pool odds, the
+       t0..t3 fields, both record converters, the fallback spread, the
+       console caption, and a Math.pow(d, i - 1) whose 1 silently meant
+       "STANDARD". Adding a d12 meant finding all of them. */
+    if(TIERS.length < 2) return "THERE IS ONLY ONE SCALE";
+
+    var ordinaries = TIERS.filter(function(t){ return t.ordinary; });
+    if(ordinaries.length !== 1){
+      return "THE TABLE HAS " + ordinaries.length + " ORDINARY TIERS, AND NEEDS EXACTLY ONE";
+    }
+    if(TIERS[ORDINARY] !== ORDINARY_TIER) return "THE ORDINARY TIER IS NOT WHERE IT IS INDEXED";
+
+    for(var i=0;i<TIERS.length;i++){
+      var t = TIERS[i];
+      if(!t.name) return "A TIER IS UNNAMED";
+      if(!(t.die > 0)) return t.name + " HAS NO DIE";
+      if(i && TIERS[i-1].die >= t.die) return "THE DICE DO NOT CLIMB: " + t.name;
+      if(!t.pool) return t.name + " SAYS NOTHING ABOUT WHICH POOL IT DRAWS FROM";
+      var sum = t.pool.solo + t.pool.few + t.pool.many;
+      if(!(sum > 0)) return t.name + " WANTS NO POOL AT ALL";
+      // every tier must own a column, and it must be the one named for its die
+      var f = FIELD_BY_FILE[tierFile(t)];
+      if(!f) return t.name + " HAS NO " + tierFile(t) + " COLUMN IN THE FILE";
+      if(f.id !== tierId(t)) return tierFile(t) + " IS NOT THE FIELD FOR " + t.name;
+      if(f.col !== "c-dice") return tierFile(t) + " IS NOT IN THE SCALE BAND";
+    }
+
+    // the ordinary tier is the one a dangerous place does not move
+    var kind = KINDS[0];
+    for(var d=0; d<3; d++){
+      var ws = tierWeights(kind, { danger: 0.5 + d });
+      if(Math.abs(ws[ORDINARY] - kind.tiers[ORDINARY]) > 1e-9){
+        return "DANGER MOVED " + ORDINARY_TIER.name + ", WHICH IT IS MEANT TO LEAVE ALONE";
+      }
+    }
+
+    // and the spread survives the trip out to a record and back
+    var back = recordToKind(kindToRecord(kind), kind.id);
+    var bad = eq(back.tiers.join(","), kind.tiers.join(","), "THE SPREAD AFTER A ROUND TRIP");
+    if(bad) return bad;
+
+    /* A table written before a die was added is short a column, and one
+       written after a die was dropped has a spare. Both are readable. */
+    if(fitSpread([1]).length !== TIERS.length)   return "A SHORT SPREAD WAS NOT FILLED OUT";
+    if(fitSpread([1,1,1,1,1,1,1]).length !== TIERS.length) return "A LONG SPREAD WAS NOT TRIMMED";
+    if(fitSpread([1])[0] !== 1)                  return "FITTING A SPREAD LOST ITS FIRST WEIGHT";
+    if(fitSpread(undefined).some(function(w){ return w !== 0; })){
+      return "A KIND WITH NO SPREAD AT ALL DID NOT COME BACK EMPTY";
+    }
+    for(var j=0;j<KINDS.length;j++){
+      if(KINDS[j].tiers.length !== TIERS.length){
+        return KINDS[j].name + " CARRIES " + KINDS[j].tiers.length +
+               " SCALE WEIGHTS FOR " + TIERS.length + " TIERS";
+      }
+    }
+    return null;
+  }},
+
+{ name:"A NEW TIER NEEDS NO CODE", run:function(rng){
+    /* The real test of the above: add one and see whether everything that
+       reads the scale picks it up. Done on copies -- TIERS itself is not
+       touched, so the live table is unharmed either way. */
+    var die = TIERS[TIERS.length-1].die + 2;
+    while(TIERS.some(function(t){ return t.die === die; })) die += 2;
+    var extra = { name:"ABSURD", die:die, ordinary:false, fresh:0,
+                  pool:{ solo:0, few:10, many:90 } };
+    var wider = TIERS.concat([extra]);
+
+    if(FIELD_BY_FILE[tierFile(extra)]) return "SOMETHING ALREADY CLAIMS " + tierFile(extra);
+    if(tierId(extra) !== "d" + die) return "A TIER'S FIELD IS NOT NAMED FOR ITS DIE";
+
+    // the captions, the fallback and the pool lookup are all derived
+    var caption = "SCALE  " + wider.map(tierId).join("  ");
+    if(caption.indexOf(tierId(extra)) === -1){
+      return "THE CONSOLE CAPTION WOULD NOT SHOW " + tierId(extra);
+    }
+    /* The subject lists are captioned with the tier at each end. Those
+       said "(d4 END)" and "(d10 END)" in so many letters, so when the
+       d10 went away one of them was left pointing at nothing. */
+    var ends = [{ id:"solo", want:tierId(TIERS[0]) },
+                { id:"many", want:tierId(TIERS[TIERS.length-1]) }];
+    for(var e=0;e<ends.length;e++){
+      var f = FIELDS.filter(function(x){ return x.id === ends[e].id; })[0];
+      if(!f) return "THERE IS NO " + ends[e].id.toUpperCase() + " FIELD";
+      if(f.ui.indexOf(ends[e].want) === -1){
+        return "\"" + f.ui + "\" DOES NOT NAME THE TIER AT ITS END (" + ends[e].want + ")";
+      }
+      for(var t=0;t<TIERS.length;t++){
+        var other = tierId(TIERS[t]);
+        if(other !== ends[e].want && f.ui.indexOf(other) !== -1){
+          return "\"" + f.ui + "\" NAMES " + other + ", WHICH IS NOT THE TIER AT ITS END";
+        }
+      }
+    }
+
+    var fallback = wider.map(function(t){ return t.ordinary ? 1 : 0; });
+    if(fallback.length !== wider.length) return "THE FALLBACK SPREAD IS THE WRONG LENGTH";
+    if(fallback[ORDINARY] !== 1) return "THE FALLBACK DOES NOT PICK THE ORDINARY DIE";
+
+    /* A subject drawn at the new tier comes from the pool the tier names.
+       Drawn with the same weightedPick the roller uses, so this is the
+       real path and not a second copy of it. */
+    var kind = KINDS.filter(function(k){ return (k.many||[]).length; })[0];
+    if(!kind) return "NO KIND HAS A MANY POOL TO DRAW FROM";
+    var odds = extra.pool;
+    var live = ["solo","few","many"].filter(function(p){ return kind[p] && kind[p].length; });
+    var saw = {};
+    for(var i=0;i<400;i++){
+      saw[weightedPick(live, function(p){ return odds[p]; }, rng)] = 1;
+    }
+    if(saw.solo) return "AN ABSURD SCALE DREW A SOLITARY SUBJECT";
+    if(!saw.many) return "AN ABSURD SCALE NEVER DREW FROM THE MANY POOL";
+    return null;
+  }},
+
+{ name:"EVERY FIELD REACHES THE CONSOLE", run:function(rng){
+    /* The schema's promise is that a field is added once. It was only
+       ever half true: the file writer and reader were built from FIELDS,
+       but the console row was typed out by hand, so a new field wrote
+       itself to disk and was invisible to the person editing it. This is
+       the half that was missing. */
+    var placed = {};
+    COLUMNS.forEach(function(c){
+      fieldsIn(c.col).forEach(function(f){ placed[f.id] = c.col; });
+    });
+    fieldsIn(LIST_COLUMN).forEach(function(f){ placed[f.id] = LIST_COLUMN; });
+
+    for(var i=0;i<FIELDS.length;i++){
+      var f = FIELDS[i];
+      if(!placed[f.id]) return f.file + " IS IN NO BAND THE CONSOLE DRAWS";
+      if(!f.ui)         return f.file + " HAS NO CAPTION";
+      if(!f.label)      return f.file + " HAS NOTHING FOR A SCREEN READER";
+    }
+
+    // and the row really does build a control for each of them
+    var row = makeKindRow(blankRecord(), null);
+    var boxes = row.querySelectorAll("input, textarea");
+    if(boxes.length !== FIELDS.length){
+      return "THE ROW DREW " + boxes.length + " BOXES FOR " + FIELDS.length + " FIELDS";
+    }
+    var written = row._get();
+    for(var j=0;j<FIELDS.length;j++){
+      if(!(FIELDS[j].id in written)) return FIELDS[j].file + " CANNOT BE READ BACK OFF THE ROW";
+    }
+    return null;
+  }},
+
+{ name:"NO COMMAND SHADOWS ANOTHER", run:function(rng){
+    /* Every alias has to be reachable. Two commands claiming one word is
+       the obvious way to lose one; the quieter way is a pattern command
+       standing in front of a spelled-out name and eating it. Both were
+       happening: SAVE claimed "export" behind EXPORT, and TABLE ate both
+       "table edit" and "table save". */
+    var owner = {};
+    for(var i=0;i<COMMANDS.length;i++){
+      var c = COMMANDS[i];
+      if(!c.alias) continue;
+      for(var a=0;a<c.alias.length;a++){
+        var word = c.alias[a];
+        if(owner[word]){
+          return '"' + word.toUpperCase() + '" IS CLAIMED BY BOTH ' +
+                 owner[word] + " AND " + c.name;
+        }
+        owner[word] = c.name;
+      }
+    }
+    // no alias may be a name the dispatcher never gets to offer
+    for(var k=0;k<COMMANDS.length;k++){
+      if(!COMMANDS[k].alias) continue;
+      for(var m=0;m<COMMANDS[k].alias.length;m++){
+        var w = COMMANDS[k].alias[m];
+        if(!/^[a-z?]+( [a-z]+)*$/.test(w)){
+          return '"' + w + '" IS NOT SOMETHING A PERSON CAN TYPE IN LOWER CASE';
+        }
+      }
+    }
+    // and every command must be reachable one way or the other
+    for(var n=0;n<COMMANDS.length;n++){
+      if(!COMMANDS[n].alias && !COMMANDS[n].match){
+        return COMMANDS[n].name + " CAN BE REACHED BY NOTHING AT ALL";
+      }
+    }
+    return null;
+  }},
+
+{ name:"EVERY COMMAND IS DOCUMENTED", run:function(rng){
+    var help = helpLines().join("\n");
+    for(var i=0;i<COMMANDS.length;i++){
+      var c = COMMANDS[i];
+      if(c.hidden) continue;
+      if(!c.help) return c.name + " HAS NO HELP LINE";
+      if(help.indexOf(c.name) === -1) return c.name + " IS MISSING FROM HELP";
+    }
+    return null;
+  }}
+];
+
+/* Everything the selftest must not disturb, in one string. This used to be
+   a save and a restore around the run; now that the roller takes its table
+   as an argument, a test that wants different country builds its own, and
+   what was the restore has become a check that none of them needed one. */
+function sessionState(){
+  return JSON.stringify([
+    count, lastTerrain && lastTerrain.name, journal.length,
+    TERRAINS, KINDS.map(kindToRecord), KINDS.map(function(k){ return k.id; })
+  ]);
+}
+
+function selftest(){
+  var before = sessionState();
+  var results = [], failed = 0;
+  TESTS.forEach(function(t, i){
+    var err;
+    // its own seeded stream, so a test that passes passes every time
+    try { err = t.run(makeRng(TEST_SEED + i)); }
+    catch(e){ err = "THREW " + ((e && e.message) ? e.message : String(e)); }
+    if(err) failed++;
+    results.push({ name:t.name, err:err || null });
+  });
+  var untouched = (sessionState() === before);
+  results.push({ name:"THE SELFTEST LEAVES THE TABLE AS IT FOUND IT",
+                 err: untouched ? null
+                                : "A TEST CHANGED THE LIVE TABLE, TERRAIN OR JOURNAL" });
+  if(!untouched) failed++;
+
+  print("SELFTEST  --  ENCOUNTERS v" + VERSION);
+  results.forEach(function(r){
+    print("  " + (r.err ? "FAIL  " : "PASS  ") + r.name + (r.err ? "\n        " + r.err : ""));
+  });
+  print((results.length - failed) + " PASSED, " + failed + " FAILED.");
+}
+
+/* ==================================================================
+   WIRING
+================================================================== */
+function buildTerrainKeys(){
+  elTerrainKeys.textContent = "";
+  TERRAINS.forEach(function(t){
+    var k = document.createElement("span");
+    k.className = "key";
+    k.tabIndex = 0;
+    k.textContent = "[ " + t.name + " ]";
+    k.title = "roll an encounter " + t.place.toLowerCase();
+    function go(){ encounter(t); refocus(); }
+    onActivate(k, go);
+    elTerrainKeys.appendChild(k);
+  });
+}
+
+function isCoarse(){
+  return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+}
+function refocus(){ if(!isCoarse()) elCmd.focus(); }
+
+function sizeInput(){ elCmd.style.width = Math.max(2, elCmd.value.length + 1) + "ch"; }
+elCmd.addEventListener("input", sizeInput);
+elCmd.addEventListener("keydown", function(e){
+  if(e.key === "Enter"){
+    e.preventDefault();
+    var v = elCmd.value; elCmd.value = ""; sizeInput(); run(v);
+  }
+});
+elCmd.addEventListener("focus", function(){ elCursor.classList.remove("idle"); });
+elCmd.addEventListener("blur",  function(){ elCursor.classList.add("idle"); });
+
+Array.prototype.forEach.call(document.querySelectorAll("#toolKeys .key"), function(k){
+  // the keyboard path used to skip the refocus the mouse path did
+  onActivate(k, function(){ run(k.dataset.cmd); refocus(); });
+});
+
+document.getElementById("screen").addEventListener("mousedown", function(e){
+  if(e.target.classList.contains("key")) return;
+  if(e.target === elCmd) return;
+  if(window.getSelection && String(window.getSelection())) return;
+  setTimeout(refocus, 0);
+});
+
+var resizeTimer;
+window.addEventListener("resize", function(){
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(function(){
+    drawChrome();
+    paintCard(journal.length ? journal[journal.length-1] : null);
+  }, 150);
+});
+
+/* ---------- boot ---------- */
+/* the console's note names the dice, so it is written from the tier table
+   rather than typed into the page and left to go stale */
+(function(){
+  var el = document.getElementById("noteDice");
+  if(!el) return;
+  var names = TIERS.map(tierId);
+  el.textContent = names.length > 1
+    ? names.slice(0, -1).join(", ") + " AND " + names[names.length-1]
+    : names[0];
+})();
+
+drawChrome();
+buildTerrainKeys();
+paintCard(null);
+print("ENCOUNTERS v" + VERSION + "  --  " + KINDS.length + " KINDS, RATIO " +
+      KINDS.map(function(k){ return k.w; }).join(":") + ".");
+print("TERRAIN: " + terrainSource + ".  TERRAIN LOADS NAMES FROM A HEXREALM FILE.");
+print("PRESS A TERRAIN TO ROLL -- WHERE THEY ARE BENDS THE ODDS. TABLE SHOWS HOW.");
+print("ADMIN EDITS THE ENCOUNTER TABLE. EXPORT AND IMPORT CARRY IT BETWEEN SESSIONS.");
+sizeInput();
+refocus();
+
+})();
+</script>
+</body>
+</html>
