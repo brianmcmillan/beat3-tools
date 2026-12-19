@@ -16,10 +16,7 @@ Beat3 is a deliberately simple ruleset: roll a skill's die and beat a 3 to succe
 
 The current release is **Beat3-Tools_20260929** (29 September 2026).
 
-- Zip: [`releases/Beat3-Tools_20260929.zip`](releases/Beat3-Tools_20260929.zip)
-- Unpacked: [`releases/Beat3-Tools_20260929/`](releases/Beat3-Tools_20260929/)
-
-Unzip it anywhere and open `GETTING_STARTED.pdf`.
+It's in [`releases/Beat3-Tools_20260929/`](releases/Beat3-Tools_20260929/). Download the repository (**Code → Download ZIP**), copy that folder anywhere, and open `GETTING_STARTED.pdf`.
 
 ### What's in the release
 
